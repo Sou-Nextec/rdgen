@@ -1,0 +1,47 @@
+# Regressao do Ctrl+V digitando na tela de login, bloqueio e UAC (ver nextec/CHANGELOG.md, 2.4.4).
+# Roda os testes do modulo com Rust 1.75 e confere que o diff aplica no RustDesk 1.5.0, puro e junto dos outros patches.
+name: Patch Ctrl+V digitando
+
+on:
+  pull_request:
+    paths:
+      - '.github/patches/nextec_colar.rs'
+      - '.github/patches/colarDigitando.diff'
+      - '.github/patches/clipboardDedup.diff'
+      - '.github/patches/cmStartWait.diff'
+      - '.github/scripts/apply-colar-digitando.ps1'
+      - '.github/scripts/test-colar-digitando.sh'
+      - '.github/workflows/colar-digitando.yml'
+  push:
+    branches: [master]
+    paths:
+      - '.github/patches/nextec_colar.rs'
+      - '.github/patches/colarDigitando.diff'
+      - '.github/patches/clipboardDedup.diff'
+      - '.github/patches/cmStartWait.diff'
+      - '.github/scripts/apply-colar-digitando.ps1'
+      - '.github/scripts/test-colar-digitando.sh'
+      - '.github/workflows/colar-digitando.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: colar-digitando-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  colar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust 1.75 (versao do RustDesk 1.5.0)
+        run: |
+          rustup toolchain install 1.75.0 --profile minimal --component rustfmt
+          echo "RUSTC=$(rustup which --toolchain 1.75.0 rustc)" >> "$GITHUB_ENV"
+      - name: Testes do modulo e aplicacao do diff no RustDesk 1.5.0
+        run: bash .github/scripts/test-colar-digitando.sh

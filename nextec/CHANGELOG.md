@@ -2,13 +2,24 @@
 
 ## 2.4.4
 
-Pedido de conexão: o "Aceitar" passa a aparecer na primeira tentativa.
+Pedido de conexão: o "Aceitar" passa a aparecer na primeira tentativa. Ctrl+V cola a senha na tela de login, de bloqueio e do UAC.
+
+Pedido de conexão:
 
 - **Causa:** quando a máquina pede confirmação, o serviço do app abre a janela de conexão (`--cm`) e esperava por ela só cerca de 6 s (20 tentativas de 0,3 s). Na primeira conexão do dia a janela demora mais (app sem assinatura inspecionado pelo antivírus, máquina lenta) e o pedido se perdia. Pior: com o painel Nextec o app se considera "Pro" (o painel responde `SYSINFO_UPDATED`) e, nesse modo, o RustDesk 1.5.0 descarta o erro (`!is_pro()` em `try_start_cm_ipc`). O técnico ficava esperando sem aviso; na segunda tentativa a janela já estava aberta e o "Aceitar" aparecia.
 - **Correção:** patch novo no cliente RustDesk 1.5.0 (`.github/patches/cmStartWait.diff`, só em `src/server/connection.rs`): espera a janela por até cerca de 60 s (200 tentativas), não descarta mais o erro no modo "Pro" e, se a janela falhar, encerra só a conexão que ainda espera o "Aceitar" (o técnico vê o erro e tenta de novo). Sessão já liberada por senha continua aberta, porque não depende da janela. Aplicado em `generator-windows.yml` e `sh-generator-windows.yml` por `.github/scripts/apply-cm-start-wait.ps1`; fora do 1.5.0 o build segue sem o patch e emite aviso.
 - **Prova:** workflow `cm-start-wait.yml` (`.github/scripts/test-cm-start-wait.sh`): `git apply --check` no RustDesk 1.5.0, confere que as três causas existem no original e somem depois do patch, sintaxe pelo `rustfmt` e falha ao reaplicar.
 - **Limites, não validados em máquina real:** o RustDesk completo não foi compilado com o patch neste PR (o build do gerador compila). A janela de aceite precisa ser conferida numa máquina com "Aceitar com confirmação".
 - **Depois do merge:** gerar o MSI de novo, publicar em Atualizações (piloto primeiro) e testar a primeira conexão do dia numa máquina que pede confirmação.
+
+Ctrl+V cola a senha na tela de login, de bloqueio e do UAC.
+
+- **Causa:** nessas telas (área de trabalho segura do Windows) a área de transferência sincronizada não chega ao campo de senha. Só o botão "Colar área de transferência" da barra superior funcionava, porque ele digita o texto.
+- **Correção:** patch novo no cliente RustDesk 1.5.0 (`.github/patches/nextec_colar.rs` e `colarDigitando.diff`, só em `src/lib.rs` e `src/server/connection.rs`, código só de Windows). A máquina remota guarda o último texto que o técnico mandou pela área de transferência nesta conexão; ao receber Ctrl+V com a tela de login, de bloqueio ou do UAC ativa, solta o Ctrl e digita esse texto, como o botão. Fora dessas telas o Ctrl+V segue normal. Aplicado por `.github/scripts/apply-colar-digitando.ps1`.
+- **Limites de segurança:** só texto de 1 a 256 caracteres, sem quebra de linha nem caractere de controle (um Enter sozinho enviaria o formulário); Ctrl+Shift+V, Ctrl+Alt+V e afins não são tratados; respeita a permissão de teclado e a de área de transferência da sessão; o texto fica só na memória da conexão e nunca vai para log.
+- **Prova:** workflow `colar-digitando.yml` (`.github/scripts/test-colar-digitando.sh`): 13 testes do módulo com Rust 1.75 (o de regressão é `ctrl_v_na_tela_protegida_digita_o_texto`), `git apply --check` no RustDesk 1.5.0 puro e junto dos outros patches, sintaxe pelo `rustfmt` e falha ao reaplicar.
+- **Limites, não validados em máquina real:** o código ligado em `connection.rs` só compila no build Windows do gerador. Depois de digitar, o Ctrl fica solto na máquina remota até o técnico soltar e apertar de novo. A detecção da tela usa as mesmas funções do RustDesk (`desktop_changed`, `is_prelogin`, `is_locked`, `is_logon_ui`).
+- **Depois do merge:** no mesmo piloto, bloquear a máquina (Win+L), copiar a senha no computador do técnico e apertar Ctrl+V no campo de senha; repetir num pedido do UAC e conferir que o Ctrl+V comum continua colando no Bloco de Notas.
 
 ## 2.4.3
 

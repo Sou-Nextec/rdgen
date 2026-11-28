@@ -1,0 +1,39 @@
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index 7f31832..ea80417 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -778,7 +778,9 @@ impl Connection {
+                             break;
+                         }
+                         ipc::Data::CmErr(e) => {
+-                            if e != "expected" {
++                            // Nextec: a sessao ja liberada por senha funciona sem a janela de conexao; so a que ainda
++                            // espera o "Aceitar" e encerrada, para o tecnico ver o erro e tentar de novo.
++                            if e != "expected" && !conn.authorized {
+                                 // cm closed before connection
+                                 conn.on_close(&format!("connection manager error: {}", e), false).await;
+                                 break;
+@@ -2823,9 +2825,10 @@ impl Connection {
+                     log::warn!("ipc to connection manager exit: {}", err);
+                     // https://github.com/rustdesk/rustdesk-server-pro/discussions/382#discussioncomment-10525725, cm may start failed
+                     #[cfg(windows)]
++                    // Nextec: com o painel Nextec o app se considera "Pro" (o painel responde SYSINFO_UPDATED) e o erro
++                    // era descartado: a janela de aceite nao abria e o tecnico ficava esperando sem aviso.
+                     if !crate::platform::is_prelogin()
+                         && !err.to_string().contains(crate::platform::EXPLORER_EXE)
+-                        && !crate::hbbs_http::sync::is_pro()
+                     {
+                         allow_err!(tx_from_cm_clone.send(Data::CmErr(err.to_string())));
+                     }
+@@ -6357,7 +6360,10 @@ async fn start_ipc(
+                 .unwrap()
+                 .push(crate::run_me(args)?);
+         }
+-        for _ in 0..20 {
++        // Nextec: a janela de conexao (--cm) pode levar mais de 6 s para abrir na primeira vez (app sem assinatura
++        // inspecionado pelo antivirus, maquina lenta). Antes eram 20 tentativas; o pedido se perdia e so a segunda
++        // conexao mostrava o "Aceitar". Agora espera ate cerca de 60 s.
++        for _ in 0..200 {
+             sleep(0.3).await;
+             if let Ok(s) = crate::ipc::connect(1000, "_cm").await {
+                 stream = Some(s);

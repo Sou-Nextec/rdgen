@@ -1,0 +1,37 @@
+# Regressao do patch da janela de aceite (ver nextec/CHANGELOG.md, 2.4.4).
+# Confere que o diff aplica no RustDesk 1.5.0, remove as tres causas e mantem o arquivo valido para o rustfmt.
+name: Patch janela de aceite (cm)
+
+on:
+  pull_request:
+    paths:
+      - '.github/patches/cmStartWait.diff'
+      - '.github/scripts/apply-cm-start-wait.ps1'
+      - '.github/scripts/test-cm-start-wait.sh'
+      - '.github/workflows/cm-start-wait.yml'
+  push:
+    branches: [master]
+    paths:
+      - '.github/patches/cmStartWait.diff'
+      - '.github/scripts/apply-cm-start-wait.ps1'
+      - '.github/scripts/test-cm-start-wait.sh'
+      - '.github/workflows/cm-start-wait.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cm-start-wait-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Aplicacao do diff no RustDesk 1.5.0
+        run: bash .github/scripts/test-cm-start-wait.sh

@@ -41,11 +41,12 @@ else
   git -C "$rd" apply "$patches/cmStartWait.diff"
 fi
 grep -q 'for _ in 0..200 {' "$conn"
-! grep -q '&& !crate::hbbs_http::sync::is_pro()' "$conn"
+# Sem "! grep": o set -e ignora a falha de um comando invertido, e o teste passaria com a condicao de volta.
+if grep -q '&& !crate::hbbs_http::sync::is_pro()' "$conn"; then echo "o erro da janela ainda depende de is_pro()"; exit 1; fi
 grep -q 'if conn.authorized && e.contains(NEXTEC_CM_NAO_ABRIU) {' "$conn"
 grep -q 'bail!("{}", NEXTEC_CM_NAO_ABRIU);' "$conn"
 # Revisao do PR #65: so a falha de ABERTURA poupa a sessao liberada; a queda do canal aberto continua encerrando.
-! grep -q 'if e != "expected" && !conn.authorized {' "$conn"
+if grep -q 'if e != "expected" && !conn.authorized {' "$conn"; then echo "a sessao liberada ainda engole a queda do canal aberto"; exit 1; fi
 grep -q 'conn.on_close(&format!("connection manager error: {}", e), false).await;' "$conn"
 
 echo "== 4. diff so em connection.rs"

@@ -10,8 +10,9 @@
 // botão faz) em vez de repassar o Ctrl+V. Fora dessas telas nada muda: o Ctrl+V segue como sempre.
 //
 // Limites de segurança: só texto de 1 a MAX_CARACTERES caracteres, sem quebra de linha nem caractere de controle (um
-// Enter digitado sozinho enviaria o formulário); Ctrl+Shift+V, Ctrl+Alt+V e afins não são tratados; o texto fica só na
-// memória da conexão e some quando ela fecha; nunca vai para log.
+// Enter digitado sozinho enviaria o formulário); Ctrl+Shift+V, Ctrl+Alt+V e afins não são tratados; a permissão de área
+// de transferência da sessão é conferida ao receber o texto E na hora de colar, e desligá-la apaga o texto guardado; o
+// texto fica só na memória da conexão e some quando ela fecha; nunca vai para log.
 //
 // Este arquivo só usa `std`: o CI roda `rustc --test` nele sem compilar o RustDesk. O arquivo vai para
 // `src/nextec_colar.rs` do RustDesk e é ligado por `.github/patches/colarDigitando.diff`.
@@ -64,9 +65,24 @@ impl Estado {
         self.texto = texto.filter(|t| texto_aceito(t));
     }
 
+    /// Apaga o texto guardado. Chamar quando a permissão de área de transferência da sessão for desligada.
+    pub fn esquecer(&mut self) {
+        self.texto = None;
+    }
+
     /// Chamado a cada evento de teclado. Devolve o texto a digitar quando o evento é um Ctrl+V que deve virar
-    /// digitação; nesse caso o evento não deve ser repassado. `tela_protegida` só é consultada nesse caso.
-    pub fn tecla(&mut self, e: Evento, tela_protegida: impl FnOnce() -> bool) -> Option<String> {
+    /// digitação; nesse caso o evento não deve ser repassado. `clipboard_permitido` é a permissão de área de
+    /// transferência da sessão AGORA: desligada, o texto guardado é apagado e nada é digitado. `tela_protegida` só é
+    /// consultada quando o resto já permite digitar.
+    pub fn tecla(
+        &mut self,
+        e: Evento,
+        clipboard_permitido: bool,
+        tela_protegida: impl FnOnce() -> bool,
+    ) -> Option<String> {
+        if !clipboard_permitido {
+            self.esquecer();
+        }
         match e.tecla {
             Tecla::CtrlEsquerdo => marcar(&mut self.ctrl, 0, e.descendo),
             Tecla::CtrlDireito => marcar(&mut self.ctrl, 1, e.descendo),
@@ -101,7 +117,12 @@ mod testes {
     use super::*;
 
     fn ev(tecla: Tecla, descendo: bool) -> Evento {
-        Evento { tecla, descendo, ctrl_no_evento: false, outro_no_evento: false }
+        Evento {
+            tecla,
+            descendo,
+            ctrl_no_evento: false,
+            outro_no_evento: false,
+        }
     }
 
     fn com_senha() -> Estado {
@@ -114,70 +135,88 @@ mod testes {
     #[test]
     fn ctrl_v_na_tela_protegida_digita_o_texto() {
         let mut e = com_senha();
-        assert_eq!(e.tecla(ev(Tecla::CtrlEsquerdo, true), || true), None);
-        assert_eq!(e.tecla(ev(Tecla::V, true), || true), Some("S3nh@Forte#2026".to_owned()));
+        assert_eq!(e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true), None);
+        assert_eq!(
+            e.tecla(ev(Tecla::V, true), true, || true),
+            Some("S3nh@Forte#2026".to_owned())
+        );
     }
 
     #[test]
     fn ctrl_direito_tambem_vale() {
         let mut e = com_senha();
-        e.tecla(ev(Tecla::CtrlDireito, true), || true);
-        assert!(e.tecla(ev(Tecla::V, true), || true).is_some());
+        e.tecla(ev(Tecla::CtrlDireito, true), true, || true);
+        assert!(e.tecla(ev(Tecla::V, true), true, || true).is_some());
     }
 
     #[test]
     fn fora_da_tela_protegida_o_ctrl_v_segue_normal() {
         let mut e = com_senha();
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        assert_eq!(e.tecla(ev(Tecla::V, true), || false), None);
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || false), None);
     }
 
     #[test]
     fn v_sem_ctrl_e_v_subindo_nao_digitam() {
         let mut e = com_senha();
-        assert_eq!(e.tecla(ev(Tecla::V, true), || true), None);
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        assert_eq!(e.tecla(ev(Tecla::V, false), || true), None);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, false), true, || true), None);
         // Soltou o Ctrl: V volta a ser só V.
-        e.tecla(ev(Tecla::CtrlEsquerdo, false), || true);
-        assert_eq!(e.tecla(ev(Tecla::V, true), || true), None);
+        e.tecla(ev(Tecla::CtrlEsquerdo, false), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
     }
 
     #[test]
     fn soltar_um_ctrl_com_o_outro_preso_mantem_o_ctrl() {
         let mut e = com_senha();
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        e.tecla(ev(Tecla::CtrlDireito, true), || true);
-        e.tecla(ev(Tecla::CtrlEsquerdo, false), || true);
-        assert!(e.tecla(ev(Tecla::V, true), || true).is_some());
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        e.tecla(ev(Tecla::CtrlDireito, true), true, || true);
+        e.tecla(ev(Tecla::CtrlEsquerdo, false), true, || true);
+        assert!(e.tecla(ev(Tecla::V, true), true, || true).is_some());
     }
 
     #[test]
     fn combinacoes_com_shift_alt_ou_win_nao_sao_tratadas() {
         for i in 0..6u8 {
             let mut e = com_senha();
-            e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-            e.tecla(ev(Tecla::OutroModificador(i), true), || true);
-            assert_eq!(e.tecla(ev(Tecla::V, true), || true), None, "modificador {i}");
-            e.tecla(ev(Tecla::OutroModificador(i), false), || true);
-            assert!(e.tecla(ev(Tecla::V, true), || true).is_some(), "modificador {i} solto");
+            e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+            e.tecla(ev(Tecla::OutroModificador(i), true), true, || true);
+            assert_eq!(
+                e.tecla(ev(Tecla::V, true), true, || true),
+                None,
+                "modificador {i}"
+            );
+            e.tecla(ev(Tecla::OutroModificador(i), false), true, || true);
+            assert!(
+                e.tecla(ev(Tecla::V, true), true, || true).is_some(),
+                "modificador {i} solto"
+            );
         }
     }
 
     #[test]
     fn modo_legado_usa_os_modificadores_do_evento() {
         let mut e = com_senha();
-        let v = Evento { tecla: Tecla::V, descendo: true, ctrl_no_evento: true, outro_no_evento: false };
-        assert!(e.tecla(v, || true).is_some());
-        let v_shift = Evento { outro_no_evento: true, ..v };
-        assert_eq!(e.tecla(v_shift, || true), None);
+        let v = Evento {
+            tecla: Tecla::V,
+            descendo: true,
+            ctrl_no_evento: true,
+            outro_no_evento: false,
+        };
+        assert!(e.tecla(v, true, || true).is_some());
+        let v_shift = Evento {
+            outro_no_evento: true,
+            ..v
+        };
+        assert_eq!(e.tecla(v_shift, true, || true), None);
     }
 
     #[test]
     fn sem_texto_recebido_nada_muda() {
         let mut e = Estado::default();
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        assert_eq!(e.tecla(ev(Tecla::V, true), || true), None);
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
     }
 
     #[test]
@@ -190,32 +229,36 @@ mod testes {
         assert!(texto_aceito("çãé ñ 密码 com espaço"));
         let mut e = com_senha();
         e.texto_recebido(Some("linha1\nlinha2".to_owned()));
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        assert_eq!(e.tecla(ev(Tecla::V, true), || true), None, "texto inválido esquece o anterior");
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(
+            e.tecla(ev(Tecla::V, true), true, || true),
+            None,
+            "texto inválido esquece o anterior"
+        );
     }
 
     #[test]
     fn imagem_ou_arquivo_esquece_o_texto_anterior() {
         let mut e = com_senha();
         e.texto_recebido(None);
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        assert_eq!(e.tecla(ev(Tecla::V, true), || true), None);
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
     }
 
     #[test]
     fn tela_protegida_so_e_consultada_no_ctrl_v() {
         let mut e = com_senha();
         let mut consultas = 0;
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || {
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || {
             consultas += 1;
             true
         });
-        e.tecla(ev(Tecla::Outra, true), || {
+        e.tecla(ev(Tecla::Outra, true), true, || {
             consultas += 1;
             true
         });
         assert_eq!(consultas, 0);
-        e.tecla(ev(Tecla::V, true), || {
+        e.tecla(ev(Tecla::V, true), true, || {
             consultas += 1;
             true
         });
@@ -225,17 +268,49 @@ mod testes {
     #[test]
     fn ctrl_v_repetido_digita_de_novo() {
         let mut e = com_senha();
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        assert!(e.tecla(ev(Tecla::V, true), || true).is_some());
-        e.tecla(ev(Tecla::V, false), || true);
-        assert!(e.tecla(ev(Tecla::V, true), || true).is_some());
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert!(e.tecla(ev(Tecla::V, true), true, || true).is_some());
+        e.tecla(ev(Tecla::V, false), true, || true);
+        assert!(e.tecla(ev(Tecla::V, true), true, || true).is_some());
+    }
+
+    // Regressão (revisão do PR #65): a área de transferência foi desligada na sessão com o teclado ainda liberado. O
+    // texto guardado (talvez uma senha) não pode continuar disponível para o Ctrl+V.
+    #[test]
+    fn clipboard_desligado_na_hora_de_colar_nao_digita_e_apaga_o_texto() {
+        let mut e = com_senha();
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), false, || true), None);
+        // Religou a permissão: o texto antigo não volta; só um texto novo recebido depois.
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
+        e.texto_recebido(Some("outra".to_owned()));
+        assert_eq!(
+            e.tecla(ev(Tecla::V, true), true, || true),
+            Some("outra".to_owned())
+        );
+    }
+
+    #[test]
+    fn clipboard_desligado_apaga_ja_no_primeiro_evento_de_teclado() {
+        let mut e = com_senha();
+        e.tecla(ev(Tecla::Outra, true), false, || true);
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
+    }
+
+    #[test]
+    fn esquecer_apaga_o_texto() {
+        let mut e = com_senha();
+        e.esquecer();
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
     }
 
     #[test]
     fn indice_de_modificador_fora_da_faixa_nao_estoura() {
         let mut e = com_senha();
-        e.tecla(ev(Tecla::OutroModificador(200), true), || true);
-        e.tecla(ev(Tecla::CtrlEsquerdo, true), || true);
-        assert_eq!(e.tecla(ev(Tecla::V, true), || true), None);
+        e.tecla(ev(Tecla::OutroModificador(200), true), true, || true);
+        e.tecla(ev(Tecla::CtrlEsquerdo, true), true, || true);
+        assert_eq!(e.tecla(ev(Tecla::V, true), true, || true), None);
     }
 }

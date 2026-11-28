@@ -12,7 +12,7 @@ index 649f3ef..d46d20e 100644
  pub mod platform;
  #[cfg(not(any(target_os = "android", target_os = "ios")))]
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 7f31832..69d2d18 100644
+index 7f31832..99bc880 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
 @@ -426,6 +426,9 @@ pub struct Connection {
@@ -34,7 +34,19 @@ index 7f31832..69d2d18 100644
              closed: false,
              #[cfg(not(any(target_os = "android", target_os = "ios")))]
              start_cm_ipc_para: Some(StartCmIpcPara {
-@@ -2445,6 +2450,78 @@ impl Connection {
+@@ -816,6 +821,11 @@ impl Connection {
+                                 }
+                             } else if &name == "clipboard" {
+                                 conn.clipboard = enabled;
++                                // Nextec: area de transferencia desligada apaga o texto guardado para o Ctrl+V.
++                                #[cfg(target_os = "windows")]
++                                if !conn.clipboard_enabled() {
++                                    conn.nextec_colar.esquecer();
++                                }
+                                 conn.send_permission(Permission::Clipboard, enabled).await;
+                                 if let Some(s) = conn.server.upgrade() {
+                                     s.write().unwrap().subscribe(
+@@ -2445,6 +2455,80 @@ impl Connection {
  
      #[inline]
      #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -102,7 +114,9 @@ index 7f31832..69d2d18 100644
 +                ControlKey::RWin,
 +            ]),
 +        };
-+        self.nextec_colar.tecla(evento, || {
++        // Permissao de area de transferencia conferida agora, nao so ao receber o texto (revisao do PR #65).
++        let permitido = self.clipboard_enabled() && self.should_handle_text_clipboard_message();
++        self.nextec_colar.tecla(evento, permitido, || {
 +            crate::platform::windows::desktop_changed()
 +                || crate::platform::is_prelogin()
 +                || crate::platform::is_locked()
@@ -113,7 +127,7 @@ index 7f31832..69d2d18 100644
      fn input_key(&self, msg: KeyEvent, press: bool) {
          // to-do: if is the legacy mode, and the key is function key "LockScreen".
          // Switch to the primary display.
-@@ -3294,6 +3371,19 @@ impl Connection {
+@@ -3294,6 +3378,19 @@ impl Connection {
                          // https://github.com/rustdesk/rustdesk/issues/8633
                          MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
  
@@ -133,7 +147,7 @@ index 7f31832..69d2d18 100644
                          let key = match me.mode.enum_value() {
                              Ok(KeyboardMode::Map) => {
                                  Some(crate::keyboard::keycode_to_rdev_key(me.chr()))
-@@ -3345,6 +3435,9 @@ impl Connection {
+@@ -3345,6 +3442,9 @@ impl Connection {
                  }
                  Some(message::Union::Clipboard(cb)) => {
                      if self.should_handle_text_clipboard_message() && self.clipboard_enabled() {
@@ -143,7 +157,7 @@ index 7f31832..69d2d18 100644
                          #[cfg(not(any(target_os = "android", target_os = "ios")))]
                          update_clipboard(vec![cb], ClipboardSide::Host);
                          // ios as the controlled side is actually not supported for now.
-@@ -3373,6 +3466,9 @@ impl Connection {
+@@ -3373,6 +3473,9 @@ impl Connection {
                  }
                  Some(message::Union::MultiClipboards(_mcb)) => {
                      if self.should_handle_text_clipboard_message() && self.clipboard_enabled() {
@@ -153,7 +167,19 @@ index 7f31832..69d2d18 100644
                          #[cfg(not(any(target_os = "android", target_os = "ios")))]
                          update_clipboard(_mcb.clipboards, ClipboardSide::Host);
                          #[cfg(target_os = "android")]
-@@ -6305,6 +6401,20 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
+@@ -4970,6 +5073,11 @@ impl Connection {
+         if let Ok(q) = o.disable_clipboard.enum_value() {
+             if q != BoolOption::NotSet {
+                 self.disable_clipboard = q == BoolOption::Yes;
++                // Nextec: area de transferencia desligada apaga o texto guardado para o Ctrl+V.
++                #[cfg(target_os = "windows")]
++                if !self.clipboard_enabled() {
++                    self.nextec_colar.esquecer();
++                }
+                 if let Some(s) = self.server.upgrade() {
+                     s.write().unwrap().subscribe(
+                         super::clipboard_service::NAME,
+@@ -6305,6 +6413,20 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
  #[cfg(not(any(target_os = "android", target_os = "ios")))]
  // IPC bootstrap summary:
  // - Start CM when missing, then bridge bidirectional messages between this task and CM IPC.

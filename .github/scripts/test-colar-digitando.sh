@@ -48,6 +48,10 @@ grep -q '^mod nextec_colar;$' "$rd/src/lib.rs"
 grep -q 'nextec_colar_tecla(&me)' "$rd/src/server/connection.rs"
 grep -q 'nextec_texto_do_clipboard(&_mcb.clipboards)' "$rd/src/server/connection.rs"
 grep -q 'nextec_texto_do_clipboard(std::slice::from_ref(&cb))' "$rd/src/server/connection.rs"
+# Revisao do PR #65: permissao conferida na hora de colar e texto apagado ao desligar a area de transferencia.
+grep -q 'self.nextec_colar.tecla(evento, permitido, ||' "$rd/src/server/connection.rs"
+grep -q 'let permitido = self.clipboard_enabled() && self.should_handle_text_clipboard_message();' "$rd/src/server/connection.rs"
+[ "$(grep -c 'nextec_colar.esquecer();' "$rd/src/server/connection.rs")" = 2 ] || { echo "esperava esquecer() nos dois pontos que desligam a area de transferencia"; exit 1; }
 
 echo "== 4. diff so em lib.rs e connection.rs"
 alterados=$(grep '^diff --git' "$patches/colarDigitando.diff" | sed 's|^diff --git a/\(.*\) b/.*|\1|' | sort | tr '\n' ' ')

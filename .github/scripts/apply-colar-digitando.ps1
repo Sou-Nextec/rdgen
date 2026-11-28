@@ -39,7 +39,7 @@ try {
     $lib = Get-Content -LiteralPath 'src/lib.rs' -Raw
     $conn = Get-Content -LiteralPath 'src/server/connection.rs' -Raw
     if ($lib -notmatch 'mod nextec_colar;') { throw 'src/lib.rs sem o mod nextec_colar.' }
-    foreach ($chamada in 'nextec_colar_tecla(&me)', 'nextec_texto_do_clipboard(') {
+    foreach ($chamada in 'nextec_colar_tecla(&me)', 'nextec_texto_do_clipboard(', 'nextec_colar.tecla(evento, permitido,', 'nextec_colar.esquecer();') {
         if (-not $conn.Contains($chamada)) { throw "connection.rs sem a chamada $chamada." }
     }
     Write-Host 'Patch do Ctrl+V digitando aplicado.'

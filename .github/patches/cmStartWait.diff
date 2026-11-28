@@ -1,19 +1,37 @@
 diff --git a/src/server/connection.rs b/src/server/connection.rs
-index 7f31832..ea80417 100644
+index 7f31832..9e4e213 100644
 --- a/src/server/connection.rs
 +++ b/src/server/connection.rs
-@@ -778,7 +778,9 @@ impl Connection {
-                             break;
+@@ -505,6 +505,8 @@ const MILLI1: Duration = Duration::from_millis(1);
+ const SEND_TIMEOUT_VIDEO: u64 = 12_000;
+ const SEND_TIMEOUT_OTHER: u64 = SEND_TIMEOUT_VIDEO * 10;
+ const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
++// Nextec: erro de abertura da janela de conexao (--cm), diferente da queda do canal ja aberto.
++const NEXTEC_CM_NAO_ABRIU: &str = "Failed to connect to connection manager";
+ 
+ /// Whether the DRM backend can serve a Wayland login screen here.
+ ///
+@@ -779,9 +781,16 @@ impl Connection {
                          }
                          ipc::Data::CmErr(e) => {
--                            if e != "expected" {
-+                            // Nextec: a sessao ja liberada por senha funciona sem a janela de conexao; so a que ainda
-+                            // espera o "Aceitar" e encerrada, para o tecnico ver o erro e tentar de novo.
-+                            if e != "expected" && !conn.authorized {
-                                 // cm closed before connection
-                                 conn.on_close(&format!("connection manager error: {}", e), false).await;
-                                 break;
-@@ -2823,9 +2825,10 @@ impl Connection {
+                             if e != "expected" {
+-                                // cm closed before connection
+-                                conn.on_close(&format!("connection manager error: {}", e), false).await;
+-                                break;
++                                // Nextec: se a janela de conexao nem chegou a abrir, a sessao ja liberada por senha
++                                // segue sem ela (como antes, no modo "Pro"). Qualquer outra falha, inclusive a queda do
++                                // canal ja aberto (de que dependem os arquivos), continua encerrando a conexao.
++                                if conn.authorized && e.contains(NEXTEC_CM_NAO_ABRIU) {
++                                    log::warn!("connection manager did not start, keeping authorized session: {}", e);
++                                } else {
++                                    // cm closed before connection
++                                    conn.on_close(&format!("connection manager error: {}", e), false).await;
++                                    break;
++                                }
+                             }
+                         }
+                         ipc::Data::ChatMessage{text} => {
+@@ -2823,9 +2832,10 @@ impl Connection {
                      log::warn!("ipc to connection manager exit: {}", err);
                      // https://github.com/rustdesk/rustdesk-server-pro/discussions/382#discussioncomment-10525725, cm may start failed
                      #[cfg(windows)]
@@ -25,7 +43,7 @@ index 7f31832..ea80417 100644
                      {
                          allow_err!(tx_from_cm_clone.send(Data::CmErr(err.to_string())));
                      }
-@@ -6357,7 +6360,10 @@ async fn start_ipc(
+@@ -6357,7 +6367,10 @@ async fn start_ipc(
                  .unwrap()
                  .push(crate::run_me(args)?);
          }
@@ -37,3 +55,12 @@ index 7f31832..ea80417 100644
              sleep(0.3).await;
              if let Ok(s) = crate::ipc::connect(1000, "_cm").await {
                  stream = Some(s);
+@@ -6366,7 +6379,7 @@ async fn start_ipc(
+         }
+     }
+     if stream.is_none() {
+-        bail!("Failed to connect to connection manager");
++        bail!("{}", NEXTEC_CM_NAO_ABRIU);
+     }
+ 
+     let mut stream = stream.ok_or(anyhow!("none stream"))?;

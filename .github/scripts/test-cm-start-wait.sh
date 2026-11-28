@@ -13,11 +13,15 @@ raiz=$(cd "$(dirname "$0")/../.." && pwd)
 patches="$raiz/.github/patches"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-rd=${RUSTDESK_SRC:-}
-if [ -z "$rd" ]; then
-  rd="$tmp/rustdesk"
-  git clone --quiet --depth 1 --branch 1.5.0 --no-recurse-submodules https://github.com/rustdesk/rustdesk.git "$rd"
+base=${RUSTDESK_SRC:-}
+if [ -z "$base" ]; then
+  base="$tmp/base"
+  git clone --quiet --depth 1 --branch 1.5.0 --no-recurse-submodules https://github.com/rustdesk/rustdesk.git "$base"
 fi
+# Copia: o teste nunca altera o checkout informado em RUSTDESK_SRC.
+rd="$tmp/rustdesk"
+cp -r "$base" "$rd"
+git -C "$rd" checkout -q -- src
 conn="$rd/src/server/connection.rs"
 
 echo "== 1. git apply --check no RustDesk 1.5.0"
@@ -27,6 +31,7 @@ echo "== 2. causas presentes no original"
 grep -q 'for _ in 0..20 {' "$conn"
 grep -q '&& !crate::hbbs_http::sync::is_pro()' "$conn"
 grep -q 'if e != "expected" {' "$conn"
+grep -q 'bail!("Failed to connect to connection manager");' "$conn"
 
 echo "== 3. script de aplicacao dos workflows"
 if command -v pwsh >/dev/null 2>&1; then
@@ -37,7 +42,11 @@ else
 fi
 grep -q 'for _ in 0..200 {' "$conn"
 ! grep -q '&& !crate::hbbs_http::sync::is_pro()' "$conn"
-grep -q 'if e != "expected" && !conn.authorized {' "$conn"
+grep -q 'if conn.authorized && e.contains(NEXTEC_CM_NAO_ABRIU) {' "$conn"
+grep -q 'bail!("{}", NEXTEC_CM_NAO_ABRIU);' "$conn"
+# Revisao do PR #65: so a falha de ABERTURA poupa a sessao liberada; a queda do canal aberto continua encerrando.
+! grep -q 'if e != "expected" && !conn.authorized {' "$conn"
+grep -q 'conn.on_close(&format!("connection manager error: {}", e), false).await;' "$conn"
 
 echo "== 4. diff so em connection.rs"
 alterados=$(grep '^diff --git' "$patches/cmStartWait.diff" | sed 's|^diff --git a/\(.*\) b/.*|\1|' | sort | tr '\n' ' ')

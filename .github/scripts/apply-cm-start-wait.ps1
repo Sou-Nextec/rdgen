@@ -36,7 +36,7 @@ try {
     $conn = Get-Content -LiteralPath 'src/server/connection.rs' -Raw
     if (-not $conn.Contains('for _ in 0..200 {')) { throw 'connection.rs sem a espera longa da janela de conexao.' }
     if ($conn.Contains('&& !crate::hbbs_http::sync::is_pro()')) { throw 'connection.rs ainda descarta o erro da janela de conexao.' }
-    if (-not $conn.Contains('if e != "expected" && !conn.authorized {')) { throw 'connection.rs sem a protecao da sessao ja liberada.' }
+    if (-not $conn.Contains('if conn.authorized && e.contains(NEXTEC_CM_NAO_ABRIU) {')) { throw 'connection.rs sem a protecao da sessao ja liberada.' }
     Write-Host 'Patch da janela de aceite aplicado.'
 }
 finally {

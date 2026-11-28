@@ -1,0 +1,202 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 649f3ef..d46d20e 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,6 +1,8 @@
+ #[cfg(any(test, not(target_os = "linux")))]
+ mod audio_resampler;
+ mod keyboard;
++#[cfg(target_os = "windows")]
++mod nextec_colar;
+ /// cbindgen:ignore
+ pub mod platform;
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index 7f31832..99bc880 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -426,6 +426,9 @@ pub struct Connection {
+     options_in_login: Option<OptionMessage>,
+     #[cfg(not(any(target_os = "ios")))]
+     pressed_modifiers: HashSet<rdev::Key>,
++    // Nextec: Ctrl+V na tela de login, bloqueio ou UAC digita o texto copiado (src/nextec_colar.rs).
++    #[cfg(target_os = "windows")]
++    nextec_colar: crate::nextec_colar::Estado,
+     closed: bool,
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     start_cm_ipc_para: Option<StartCmIpcPara>,
+@@ -632,6 +635,8 @@ impl Connection {
+             options_in_login: None,
+             #[cfg(not(any(target_os = "ios")))]
+             pressed_modifiers: Default::default(),
++            #[cfg(target_os = "windows")]
++            nextec_colar: Default::default(),
+             closed: false,
+             #[cfg(not(any(target_os = "android", target_os = "ios")))]
+             start_cm_ipc_para: Some(StartCmIpcPara {
+@@ -816,6 +821,11 @@ impl Connection {
+                                 }
+                             } else if &name == "clipboard" {
+                                 conn.clipboard = enabled;
++                                // Nextec: area de transferencia desligada apaga o texto guardado para o Ctrl+V.
++                                #[cfg(target_os = "windows")]
++                                if !conn.clipboard_enabled() {
++                                    conn.nextec_colar.esquecer();
++                                }
+                                 conn.send_permission(Permission::Clipboard, enabled).await;
+                                 if let Some(s) = conn.server.upgrade() {
+                                     s.write().unwrap().subscribe(
+@@ -2445,6 +2455,80 @@ impl Connection {
+ 
+     #[inline]
+     #[cfg(not(any(target_os = "android", target_os = "ios")))]
++    // Nextec: traduz o evento para src/nextec_colar.rs e devolve o texto a digitar quando for um Ctrl+V na tela de
++    // login, bloqueio ou UAC.
++    #[cfg(target_os = "windows")]
++    fn nextec_colar_tecla(&mut self, me: &KeyEvent) -> Option<String> {
++        use crate::nextec_colar::{Evento, Tecla};
++        fn de_rdev(key: rdev::Key) -> Tecla {
++            match key {
++                rdev::Key::ControlLeft => Tecla::CtrlEsquerdo,
++                rdev::Key::ControlRight => Tecla::CtrlDireito,
++                rdev::Key::ShiftLeft => Tecla::OutroModificador(0),
++                rdev::Key::ShiftRight => Tecla::OutroModificador(1),
++                rdev::Key::Alt => Tecla::OutroModificador(2),
++                rdev::Key::AltGr => Tecla::OutroModificador(3),
++                rdev::Key::MetaLeft => Tecla::OutroModificador(4),
++                rdev::Key::MetaRight => Tecla::OutroModificador(5),
++                rdev::Key::KeyV => Tecla::V,
++                _ => Tecla::Outra,
++            }
++        }
++        let tecla = match (me.mode.enum_value(), &me.union) {
++            (Ok(KeyboardMode::Map), Some(key_event::Union::Chr(_))) => {
++                de_rdev(crate::keyboard::keycode_to_rdev_key(me.chr()))
++            }
++            (Ok(KeyboardMode::Translate), Some(key_event::Union::Chr(code))) => {
++                de_rdev(crate::keyboard::keycode_to_rdev_key(code & 0x0000FFFF))
++            }
++            (Ok(KeyboardMode::Legacy), Some(key_event::Union::Chr(c)))
++                if *c == 'v' as u32 || *c == 'V' as u32 =>
++            {
++                Tecla::V
++            }
++            (Ok(KeyboardMode::Legacy), Some(key_event::Union::ControlKey(ck))) => {
++                match ck.enum_value() {
++                    Ok(ControlKey::Control) => Tecla::CtrlEsquerdo,
++                    Ok(ControlKey::RControl) => Tecla::CtrlDireito,
++                    Ok(ControlKey::Shift) => Tecla::OutroModificador(0),
++                    Ok(ControlKey::RShift) => Tecla::OutroModificador(1),
++                    Ok(ControlKey::Alt) => Tecla::OutroModificador(2),
++                    Ok(ControlKey::RAlt) => Tecla::OutroModificador(3),
++                    Ok(ControlKey::Meta) => Tecla::OutroModificador(4),
++                    Ok(ControlKey::RWin) => Tecla::OutroModificador(5),
++                    _ => Tecla::Outra,
++                }
++            }
++            _ => Tecla::Outra,
++        };
++        let tem = |lista: &[ControlKey]| {
++            me.modifiers
++                .iter()
++                .any(|m| m.enum_value().map(|k| lista.contains(&k)).unwrap_or(false))
++        };
++        let evento = Evento {
++            tecla,
++            descendo: me.down || me.press,
++            ctrl_no_evento: tem(&[ControlKey::Control, ControlKey::RControl]),
++            outro_no_evento: tem(&[
++                ControlKey::Shift,
++                ControlKey::RShift,
++                ControlKey::Alt,
++                ControlKey::RAlt,
++                ControlKey::Meta,
++                ControlKey::RWin,
++            ]),
++        };
++        // Permissao de area de transferencia conferida agora, nao so ao receber o texto (revisao do PR #65).
++        let permitido = self.clipboard_enabled() && self.should_handle_text_clipboard_message();
++        self.nextec_colar.tecla(evento, permitido, || {
++            crate::platform::windows::desktop_changed()
++                || crate::platform::is_prelogin()
++                || crate::platform::is_locked()
++                || crate::platform::is_logon_ui().unwrap_or(false)
++        })
++    }
++
+     fn input_key(&self, msg: KeyEvent, press: bool) {
+         // to-do: if is the legacy mode, and the key is function key "LockScreen".
+         // Switch to the primary display.
+@@ -3294,6 +3378,19 @@ impl Connection {
+                         // https://github.com/rustdesk/rustdesk/issues/8633
+                         MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
+ 
++                        // Nextec: na tela de login, bloqueio ou UAC o Ctrl+V digita o texto copiado pelo tecnico, como o
++                        // botao "Colar area de transferencia" (src/nextec_colar.rs). Fora dessas telas nada muda.
++                        #[cfg(target_os = "windows")]
++                        if let Some(texto) = self.nextec_colar_tecla(&me) {
++                            let mut seq = KeyEvent::new();
++                            seq.set_seq(texto);
++                            // down: o servidor solta Ctrl (e outros modificadores) antes de digitar (sync_modifiers).
++                            seq.down = true;
++                            self.input_key(seq, false);
++                            self.update_auto_disconnect_timer();
++                            return true;
++                        }
++
+                         let key = match me.mode.enum_value() {
+                             Ok(KeyboardMode::Map) => {
+                                 Some(crate::keyboard::keycode_to_rdev_key(me.chr()))
+@@ -3345,6 +3442,9 @@ impl Connection {
+                 }
+                 Some(message::Union::Clipboard(cb)) => {
+                     if self.should_handle_text_clipboard_message() && self.clipboard_enabled() {
++                        #[cfg(target_os = "windows")]
++                        self.nextec_colar
++                            .texto_recebido(nextec_texto_do_clipboard(std::slice::from_ref(&cb)));
+                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                         update_clipboard(vec![cb], ClipboardSide::Host);
+                         // ios as the controlled side is actually not supported for now.
+@@ -3373,6 +3473,9 @@ impl Connection {
+                 }
+                 Some(message::Union::MultiClipboards(_mcb)) => {
+                     if self.should_handle_text_clipboard_message() && self.clipboard_enabled() {
++                        #[cfg(target_os = "windows")]
++                        self.nextec_colar
++                            .texto_recebido(nextec_texto_do_clipboard(&_mcb.clipboards));
+                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                         update_clipboard(_mcb.clipboards, ClipboardSide::Host);
+                         #[cfg(target_os = "android")]
+@@ -4970,6 +5073,11 @@ impl Connection {
+         if let Ok(q) = o.disable_clipboard.enum_value() {
+             if q != BoolOption::NotSet {
+                 self.disable_clipboard = q == BoolOption::Yes;
++                // Nextec: area de transferencia desligada apaga o texto guardado para o Ctrl+V.
++                #[cfg(target_os = "windows")]
++                if !self.clipboard_enabled() {
++                    self.nextec_colar.esquecer();
++                }
+                 if let Some(s) = self.server.upgrade() {
+                     s.write().unwrap().subscribe(
+                         super::clipboard_service::NAME,
+@@ -6305,6 +6413,20 @@ pub fn claim_pending_switch_sides_uuid(id: &str, uuid: &uuid::Uuid) -> bool {
+ #[cfg(not(any(target_os = "android", target_os = "ios")))]
+ // IPC bootstrap summary:
+ // - Start CM when missing, then bridge bidirectional messages between this task and CM IPC.
++// Nextec: texto simples de uma area de transferencia recebida do tecnico (para src/nextec_colar.rs).
++#[cfg(target_os = "windows")]
++fn nextec_texto_do_clipboard(itens: &[hbb_common::message_proto::Clipboard]) -> Option<String> {
++    let cb = itens
++        .iter()
++        .find(|c| c.format.enum_value() == Ok(hbb_common::message_proto::ClipboardFormat::Text))?;
++    let bytes = if cb.compress {
++        hbb_common::compress::decompress(&cb.content)
++    } else {
++        cb.content.to_vec()
++    };
++    String::from_utf8(bytes).ok()
++}
++
+ async fn start_ipc(
+     mut rx_to_cm: mpsc::UnboundedReceiver<ipc::Data>,
+     tx_from_cm: mpsc::UnboundedSender<ipc::Data>,

@@ -31,6 +31,10 @@ Após uma publicação bem-sucedida em `master`, o workflow chama o webhook do P
 ## Variáveis de ambiente
 
 Originais do rdgen: `GHUSER`, `GHBEARER`, `GHBRANCH`, `REPONAME`, `GENURL`, `ZIP_PASSWORD`, `SH_SECRET`, `SECRET_KEY`, `PROTOCOL`.
+
+Token do GitHub: o administrador cadastra no painel (Gerar cliente > Token do GitHub). O gerador busca a cada geração em
+`{NX_PANEL_INTERNAL_URL}/api/nextec/gen/github-token` (mesmo segredo `SH_SECRET` da chave de inscrição) e usa `GHBEARER`
+só quando o painel não tem token ou não responde. Trocar o token vencido não exige mais o Portainer.
 Sem token, usuário, `ZIP_PASSWORD` ou `SH_SECRET` (ou com os valores padrão `insecure` e `secret`), a página mostra o que falta.
 
 Da Nextec:

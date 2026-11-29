@@ -1,5 +1,15 @@
 # Gerador Nextec
 
+## 2.4.5
+
+Token do GitHub trocado no painel, sem entrar no Portainer.
+
+- **Antes:** o token que dispara os builds só existia na stack (`GHBEARER`, no Portainer `GERADOR_GH_TOKEN`). Vencido, o gerador parava com "O token do GitHub é inválido ou expirou" e a tela mandava atualizar a variável na stack.
+- **Agora:** o administrador cadastra o token no painel (Gerar cliente > Token do GitHub, painel 2.12.10, patch 0056 da API). O gerador busca o token no painel a cada geração (`GET {NX_PANEL_INTERNAL_URL}/api/nextec/gen/github-token`, cabeçalho `X-Nextec-Gen-Secret` com o `SH_SECRET`, 3 s, sem seguir redirecionamento) e, sem token no painel (404) ou com o painel fora, usa `GHBEARER`. Iniciar uma geração não usa cache, então o token novo vale na hora; o andamento usa cache de 60 s. Token com formato inválido vindo do painel é ignorado. O token não vai para log, banco nem resposta.
+- A mensagem do erro 401 e o aviso de configuração passam a apontar para o painel.
+- **Prova:** `rdgenerator/test_token_painel.py` (7 testes; falham no código anterior).
+- **Depois do merge:** publicar a imagem do gerador e o painel 2.12.10; cadastrar o token novo no painel.
+
 ## 2.4.4
 
 Pedido de conexão: o "Aceitar" passa a aparecer na primeira tentativa. Ctrl+V cola a senha na tela de login, de bloqueio e do UAC.

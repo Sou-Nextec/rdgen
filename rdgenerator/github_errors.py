@@ -46,7 +46,8 @@ def explain_response(response):
     if status == 401:
         return _info('github_token_invalido', 'O token do GitHub é inválido ou expirou',
                      'O GitHub rejeitou o token usado pelo gerador (HTTP 401).',
-                     'Gere um novo token com permissão de Actions e atualize a variável GHBEARER na stack.',
+                     'No painel, em Gerar cliente, clique em Token do GitHub e cadastre um token novo '
+                     '(acesso ao repositório do gerador e permissão Actions de leitura e escrita).',
                      status, detail)
     if status == 403 and ('rate limit' in low or 'abuse' in low):
         return _info('github_limite', 'O GitHub limitou as requisições',

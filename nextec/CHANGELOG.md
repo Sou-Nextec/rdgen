@@ -1,5 +1,16 @@
 # Gerador Nextec
 
+## 2.4.5
+
+Acesso ao GitHub cadastrado no painel, sem entrar no Portainer e sem token para renovar.
+
+- **Antes:** o token que dispara os builds só existia na stack (`GHBEARER`, no Portainer `GERADOR_GH_TOKEN`). Vencido, o gerador parava com "O token do GitHub é inválido ou expirou" e a tela mandava atualizar a variável na stack.
+- **Agora:** o administrador cadastra no painel (Gerar cliente > Acesso ao GitHub, painel 2.12.10, patches 0056 e 0057 da API) um **App do GitHub** (recomendado: o painel gera um token `ghs_` de 1 hora a cada geração, então nada vence) ou um token pessoal, que fica como reserva. O gerador busca o token no painel a cada geração (`GET {NX_PANEL_INTERNAL_URL}/api/nextec/gen/github-token`, cabeçalho `X-Nextec-Gen-Secret` com o `SH_SECRET`, 3 s, sem seguir redirecionamento) e, sem token no painel (404) ou com o painel fora, usa `GHBEARER`. Iniciar uma geração não usa cache, então o token novo vale na hora; o andamento usa cache de 60 s. Token com formato inválido vindo do painel é ignorado; o formato `ghs_` do App é aceito. O token não vai para log, banco nem resposta.
+- A mensagem do erro 401 e o aviso de configuração passam a apontar para o painel.
+- **Revisão dos PRs #66 e #137:** o token é tratado como opaco (só letras, números, `_`, `.` e `-`, de 20 a 4096 caracteres), porque o GitHub passou a emitir o token do App como `ghs_APPID_JWT`, com pontos e cerca de 520 caracteres. Se o GitHub recusar o token no disparo (401), o gerador pede ao painel um token renovado (`?refresh=1`) e tenta uma única vez de novo; se o painel devolver o mesmo, usa o da stack. O gerador espera o painel até 15 s, porque o painel pode levar até 10 s para obter o token do App.
+- **Prova:** `rdgenerator/test_token_painel.py` (13 testes; os de formato, nova tentativa e prazo falham no código anterior).
+- **Depois do merge:** publicar a imagem do gerador e o painel 2.12.10; criar o App do GitHub e cadastrar no painel.
+
 ## 2.4.4
 
 Pedido de conexão: o "Aceitar" passa a aparecer na primeira tentativa. Ctrl+V cola a senha na tela de login, de bloqueio e do UAC.

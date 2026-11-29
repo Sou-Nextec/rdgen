@@ -380,7 +380,6 @@ def generate_custom_client(params, full_url, created_by='', profile=''):
     headers = {
         'Accept':  'application/vnd.github+json',
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer '+_settings.GHBEARER,
         'X-GitHub-Api-Version': '2026-03-10'
     }
     new_github_run = GithubRun(
@@ -399,7 +398,7 @@ def generate_custom_client(params, full_url, created_by='', profile=''):
     # Register before dispatch so rejected/failed submissions remain visible in history.
     new_github_run.save(force_insert=True)
     try:
-        response = requests.post(url, json=data, headers=headers, timeout=(5, 30))
+        response = _dispatch(url, data, headers, timeout=(5, 30))
         if response.status_code == 200:
             github_data = response.json()
             if not github_data.get('workflow_run_id'):
@@ -432,6 +431,18 @@ def generate_custom_client(params, full_url, created_by='', profile=''):
         new_github_run.submission_error = f"{info['title']}. {info['message']}"
         new_github_run.save(update_fields=['status', 'submission_error'])
         return _start_failure(info, 502)
+
+
+def _dispatch(url, data, headers, **kwargs):
+    """Dispara o workflow com o token vigente. Se o GitHub recusar o token (401: revogado, App removido), faz UMA nova
+    tentativa com um token renovado pelo painel ou com a reserva. Os cabecalhos de quem chama nao guardam o token."""
+    token = nextec.github_token()
+    response = requests.post(url, json=data, headers={**headers, 'Authorization': 'Bearer ' + token}, **kwargs)
+    if getattr(response, 'status_code', 0) == 401:
+        retry = nextec.github_token_after_rejection(token)
+        if retry:
+            response = requests.post(url, json=data, headers={**headers, 'Authorization': 'Bearer ' + retry}, **kwargs)
+    return response
 
 
 def _start_failure(info, status_code):
@@ -468,7 +479,7 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
 
     if gh_run.status not in ['success', 'failure', 'cancelled', 'timed_out', 'skipped', 'action_required']:
         headers = {
-            "Authorization": f"Bearer {_settings.GHBEARER}",
+            "Authorization": f"Bearer {nextec.github_token(use_cache=True)}",
             "Accept": "application/vnd.github+json"
         }
         api_url = f"https://api.github.com/repos/{_settings.GHUSER}/{_settings.REPONAME}/actions/runs/{gh_run.github_run_id}"
@@ -501,10 +512,11 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
     if include_progress:
         from .progress import workflow_progress
         jobs = []
-        if status != 'success' and _settings.GHBEARER:
+        token = nextec.github_token(use_cache=True) if status != 'success' else ''
+        if token:
             try:
                 response = requests.get(github_log_url.replace('https://github.com/', 'https://api.github.com/repos/') + '/jobs?per_page=100',
-                                        headers={'Authorization': f'Bearer {_settings.GHBEARER}'}, timeout=(5, 10))
+                                        headers={'Authorization': f'Bearer {token}'}, timeout=(5, 10))
                 if response.status_code == 200:
                     jobs = response.json().get('jobs', [])
             except (requests.RequestException, ValueError):
@@ -830,10 +842,9 @@ def startgh(request):
     headers = {
         'Accept':  'application/vnd.github+json',
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer '+_settings.GHBEARER,
         'X-GitHub-Api-Version': '2026-03-10'
     }
-    response = requests.post(url, json=data, headers=headers)
+    response = _dispatch(url, data, headers, timeout=(5, 30))
     print(response)
     return HttpResponse(status=204)
 

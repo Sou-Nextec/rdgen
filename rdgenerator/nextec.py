@@ -106,6 +106,68 @@ def fetch_panel_key():
     return ''
 
 
+# Token do GitHub (painel 2.12.10, patches 0056 e 0057): o administrador cadastra na tela Gerador do painel um App do
+# GitHub (token de 1 hora gerado a cada geracao) ou um token pessoal, guardados cifrados no cofre. O gerador busca a cada geracao; sem token no painel (404) ou com o painel fora, usa GHBEARER da
+# stack. O token nunca vai para log, banco, modelo salvo ou resposta.
+# O token e opaco: o GitHub muda o formato sem aviso (o token de instalacao do App passou a ser ghs_APPID_JWT, com
+# pontos e cerca de 520 caracteres). So se exige o que cabe num cabecalho HTTP com seguranca: sem espaco nem controle.
+GITHUB_TOKEN_RE = re.compile(r'[A-Za-z0-9_.\-]{20,4096}')
+# O painel espera o GitHub por ate 10 s para emitir o token do App; o gerador espera mais que isso.
+PANEL_TOKEN_TIMEOUT = 15
+_token_cache = {'at': 0.0, 'token': ''}
+
+
+def fetch_panel_github_token(refresh=False):
+    """Token cadastrado no painel (rede interna, ate 15 s). '' quando nao ha token, em falha ou com formato invalido.
+
+    refresh=True pede ao painel um token novo: ele descarta o token do App em cache e, se o App falhar, entrega a reserva.
+    """
+    secret = (getattr(settings, 'SH_SECRET', '') or '').strip()
+    base = _panel_internal_url()
+    if not is_configured() or not base or not secret or secret == 'secret':
+        return ''
+    path = '/api/nextec/gen/github-token' + ('?refresh=1' if refresh else '')
+    request = urllib.request.Request(base + path, headers={'X-Nextec-Gen-Secret': secret}, method='GET')
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=PANEL_TOKEN_TIMEOUT) as response:
+            data = json.loads(response.read(16384).decode('utf-8'))
+        value = data.get('github_token', '') if isinstance(data, dict) else ''
+        return value if isinstance(value, str) and GITHUB_TOKEN_RE.fullmatch(value) else ''
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:  # 404 = nenhum token no painel: normal, usa o da stack
+            print(f"Painel recusou a busca do token do GitHub (HTTP {exc.code}).")
+    except Exception as exc:  # rede, timeout, JSON invalido: so o tipo, nunca a mensagem
+        print(f"Nao foi possivel buscar o token do GitHub no painel ({type(exc).__name__}).")
+    return ''
+
+
+def github_token(use_cache=False):
+    """Token para o GitHub: o do painel e, se nao houver, GHBEARER da stack.
+
+    Iniciar uma geracao chama sem cache (token recem-trocado vale na hora). Consultas de andamento usam cache de 60 s.
+    """
+    now = time.monotonic()
+    if use_cache and _token_cache['at'] and now - _token_cache['at'] < _FETCH_CACHE_OK:
+        token = _token_cache['token']
+    else:
+        token = fetch_panel_github_token()
+        _token_cache.update(at=now, token=token)
+    return token or (getattr(settings, 'GHBEARER', '') or '').strip()
+
+
+def github_token_after_rejection(rejected):
+    """Credencial para UMA nova tentativa depois de o GitHub recusar `rejected` (HTTP 401): um token renovado pelo
+    painel (sem o cache do App, ou a reserva) ou, se o painel devolver o mesmo, o da stack. '' se nao houver outro."""
+    fresh = fetch_panel_github_token(refresh=True)
+    _token_cache.update(at=time.monotonic(), token=fresh)
+    stack = (getattr(settings, 'GHBEARER', '') or '').strip()
+    for candidate in (fresh, stack):
+        if candidate and candidate != rejected:
+            return candidate
+    return ''
+
+
 def resolve_enroll_key(use_cache=False):
     """Chave de inscricao: a do painel (busca automatica) ou, se falhar, NX_ENROLL_KEY. Vazia se nada valer.
 
@@ -329,8 +391,9 @@ def config_problems():
     problems = []
     if is_configured() and not server_defaults().get('key'):
         problems.append('Chave pública do servidor ausente ou ilegível (NX_KEY ou NX_KEY_FILE).')
-    if not settings.GHBEARER:
-        problems.append('Token do GitHub ausente (variável GHBEARER; no Portainer: GERADOR_GH_TOKEN).')
+    if not github_token(use_cache=True):
+        problems.append('Token do GitHub ausente. Cadastre no painel, em Gerar cliente > Acesso ao GitHub '
+                        '(ou na variável GHBEARER; no Portainer: GERADOR_GH_TOKEN).')
     if not settings.GHUSER:
         problems.append('Usuário do GitHub ausente (variável GHUSER; no Portainer: GERADOR_GH_USER).')
     if not settings.ZIP_PASSWORD or settings.ZIP_PASSWORD == 'insecure':

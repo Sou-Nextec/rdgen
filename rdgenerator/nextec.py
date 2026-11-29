@@ -109,22 +109,29 @@ def fetch_panel_key():
 # Token do GitHub (painel 2.12.10, patches 0056 e 0057): o administrador cadastra na tela Gerador do painel um App do
 # GitHub (token de 1 hora gerado a cada geracao) ou um token pessoal, guardados cifrados no cofre. O gerador busca a cada geracao; sem token no painel (404) ou com o painel fora, usa GHBEARER da
 # stack. O token nunca vai para log, banco, modelo salvo ou resposta.
-# ghs_: token de instalacao do App do GitHub (dura 1 hora, o painel gera a cada geracao; patch 0057).
-GITHUB_TOKEN_RE = re.compile(r'(ghp_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})')
+# O token e opaco: o GitHub muda o formato sem aviso (o token de instalacao do App passou a ser ghs_APPID_JWT, com
+# pontos e cerca de 520 caracteres). So se exige o que cabe num cabecalho HTTP com seguranca: sem espaco nem controle.
+GITHUB_TOKEN_RE = re.compile(r'[A-Za-z0-9_.\-]{20,4096}')
+# O painel espera o GitHub por ate 10 s para emitir o token do App; o gerador espera mais que isso.
+PANEL_TOKEN_TIMEOUT = 15
 _token_cache = {'at': 0.0, 'token': ''}
 
 
-def fetch_panel_github_token():
-    """Token cadastrado no painel (rede interna, 3 s). '' quando nao ha token, em falha ou com formato invalido."""
+def fetch_panel_github_token(refresh=False):
+    """Token cadastrado no painel (rede interna, ate 15 s). '' quando nao ha token, em falha ou com formato invalido.
+
+    refresh=True pede ao painel um token novo: ele descarta o token do App em cache e, se o App falhar, entrega a reserva.
+    """
     secret = (getattr(settings, 'SH_SECRET', '') or '').strip()
     base = _panel_internal_url()
     if not is_configured() or not base or not secret or secret == 'secret':
         return ''
-    request = urllib.request.Request(base + '/api/nextec/gen/github-token', headers={'X-Nextec-Gen-Secret': secret}, method='GET')
+    path = '/api/nextec/gen/github-token' + ('?refresh=1' if refresh else '')
+    request = urllib.request.Request(base + path, headers={'X-Nextec-Gen-Secret': secret}, method='GET')
     opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with opener.open(request, timeout=PANEL_FETCH_TIMEOUT) as response:
-            data = json.loads(response.read(4096).decode('utf-8'))
+        with opener.open(request, timeout=PANEL_TOKEN_TIMEOUT) as response:
+            data = json.loads(response.read(16384).decode('utf-8'))
         value = data.get('github_token', '') if isinstance(data, dict) else ''
         return value if isinstance(value, str) and GITHUB_TOKEN_RE.fullmatch(value) else ''
     except urllib.error.HTTPError as exc:
@@ -147,6 +154,18 @@ def github_token(use_cache=False):
         token = fetch_panel_github_token()
         _token_cache.update(at=now, token=token)
     return token or (getattr(settings, 'GHBEARER', '') or '').strip()
+
+
+def github_token_after_rejection(rejected):
+    """Credencial para UMA nova tentativa depois de o GitHub recusar `rejected` (HTTP 401): um token renovado pelo
+    painel (sem o cache do App, ou a reserva) ou, se o painel devolver o mesmo, o da stack. '' se nao houver outro."""
+    fresh = fetch_panel_github_token(refresh=True)
+    _token_cache.update(at=time.monotonic(), token=fresh)
+    stack = (getattr(settings, 'GHBEARER', '') or '').strip()
+    for candidate in (fresh, stack):
+        if candidate and candidate != rejected:
+            return candidate
+    return ''
 
 
 def resolve_enroll_key(use_cache=False):

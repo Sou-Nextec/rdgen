@@ -1,4 +1,4 @@
-"""Token do GitHub cadastrado no painel (Gerar cliente > Token do GitHub): o gerador busca a cada geracao e, sem token
+"""Token do GitHub cadastrado no painel (Gerar cliente > Acesso ao GitHub: App do GitHub ou token pessoal): o gerador busca a cada geracao e, sem token
 no painel, usa GHBEARER da stack. Regressao do caso em que um token vencido na stack parava o gerador e so o Portainer
 resolvia. O token nunca aparece em log, resposta ou banco."""
 import io
@@ -129,7 +129,7 @@ class TokenDoPainelTests(TestCase):
     def test_sem_token_em_lugar_nenhum_aponta_o_painel(self):
         with self.env(''), override_settings(GHBEARER=''):
             problems = nextec.config_problems()
-        self.assertTrue(any('Gerar cliente > Token do GitHub' in p for p in problems), problems)
+        self.assertTrue(any('Gerar cliente > Acesso ao GitHub' in p for p in problems), problems)
         _, _, url = self.fake_panel()
         nextec._token_cache.update(at=0.0, token='')
         with self.env(url), override_settings(GHBEARER=''):
@@ -141,5 +141,13 @@ class TokenDoPainelTests(TestCase):
         info = explain_response(response)
         texto = json.dumps(info, ensure_ascii=False)
         self.assertIn('Gerar cliente', texto)
-        self.assertIn('Token do GitHub', texto)
+        self.assertIn('Acesso ao GitHub', texto)
         self.assertNotIn('GHBEARER', texto)
+
+    def test_aceita_o_token_de_1_hora_do_app_do_github(self):
+        app = 'ghs_' + 'A1b2' * 9
+        _, _, url = self.fake_panel(token=app)
+        with self.env(url):
+            _, post, output = self.generate()
+        self.assertEqual(self.auth(post), 'Bearer ' + app)
+        self.assertNotIn(app, output)

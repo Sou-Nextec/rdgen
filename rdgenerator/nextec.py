@@ -106,10 +106,11 @@ def fetch_panel_key():
     return ''
 
 
-# Token do GitHub (painel 2.12.10, patch 0056): o administrador troca o token na tela Gerador do painel, que guarda
-# cifrado no cofre. O gerador busca a cada geracao; sem token no painel (404) ou com o painel fora, usa GHBEARER da
+# Token do GitHub (painel 2.12.10, patches 0056 e 0057): o administrador cadastra na tela Gerador do painel um App do
+# GitHub (token de 1 hora gerado a cada geracao) ou um token pessoal, guardados cifrados no cofre. O gerador busca a cada geracao; sem token no painel (404) ou com o painel fora, usa GHBEARER da
 # stack. O token nunca vai para log, banco, modelo salvo ou resposta.
-GITHUB_TOKEN_RE = re.compile(r'(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,255})')
+# ghs_: token de instalacao do App do GitHub (dura 1 hora, o painel gera a cada geracao; patch 0057).
+GITHUB_TOKEN_RE = re.compile(r'(ghp_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})')
 _token_cache = {'at': 0.0, 'token': ''}
 
 
@@ -372,7 +373,7 @@ def config_problems():
     if is_configured() and not server_defaults().get('key'):
         problems.append('Chave pública do servidor ausente ou ilegível (NX_KEY ou NX_KEY_FILE).')
     if not github_token(use_cache=True):
-        problems.append('Token do GitHub ausente. Cadastre no painel, em Gerar cliente > Token do GitHub '
+        problems.append('Token do GitHub ausente. Cadastre no painel, em Gerar cliente > Acesso ao GitHub '
                         '(ou na variável GHBEARER; no Portainer: GERADOR_GH_TOKEN).')
     if not settings.GHUSER:
         problems.append('Usuário do GitHub ausente (variável GHUSER; no Portainer: GERADOR_GH_USER).')

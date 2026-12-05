@@ -1,5 +1,14 @@
 # Gerador Nextec
 
+## 2.4.5, correção no servidor (sem mudar o pacote)
+
+Geração parada há mais de 12 horas sai como falha e pode ser excluída. Só o servidor muda; o instalador continua 2.4.5.
+
+- **Antes:** se o GitHub não respondia sobre o build (por exemplo, com o token vencido), o item ficava "Gerando" para sempre no painel, sem o botão Excluir e fora do "Limpar falhas", embora o servidor já o contasse como falha e aceitasse excluir.
+- **Agora:** passadas 12 horas sem terminar (o GitHub encerra qualquer job em 6 h), a lista e o detalhe devolvem o status `timed_out`, que o painel já mostra como "Falhou", com Excluir e Tentar de novo. Build recente continua "Gerando".
+- **Prova:** `rdgenerator/test_item_parado.py` (4 testes; os da lista e do detalhe falham no código anterior).
+- **Depois do merge:** publicar a imagem do gerador. O item preso some com Excluir ou "Limpar falhas".
+
 ## 2.4.5
 
 Acesso ao GitHub cadastrado no painel, sem entrar no Portainer e sem token para renovar.

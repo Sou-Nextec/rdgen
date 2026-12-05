@@ -201,6 +201,11 @@ def _item(run, refresh=False):
         from django.conf import settings
         log_url = f"https://github.com/{settings.GHUSER}/{settings.REPONAME}/actions/runs/{run.github_run_id}"
 
+    # Parado há mais de 12 h (o GitHub encerra qualquer job em 6 h): o servidor já conta como falha e deixa
+    # excluir, então o painel tem de ver falha, e não "Gerando" para sempre sem o botão Excluir.
+    if status not in TERMINAL and status != 'incomplete' and _is_stale(run):
+        status = 'timed_out'
+
     return {
         'uuid': run.uuid,
         'client_name': run.client_name,

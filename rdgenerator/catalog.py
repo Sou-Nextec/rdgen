@@ -29,7 +29,11 @@ def _is_failed(run):
     """Falha: erro de envio, conclusão com erro, instalador incompleto ou build parado há mais de 12 h sem instalador."""
     if run.submission_error or run.status in FAILED:
         return True
-    return _item(run)['status'] in FAILED + ('incomplete',)
+    status = _effective_status(run, run.status)
+    if status in ('success', 'incomplete'):
+        # Só aqui vale ir ao disco: sucesso sem todos os instaladores conta como falha.
+        return _item(run)['status'] == 'incomplete'
+    return status in FAILED
 
 
 _IMPORTED_MESSAGE = ('Este instalador já foi enviado para Atualizações. Excluir remove só os arquivos de '

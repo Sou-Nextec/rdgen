@@ -129,6 +129,16 @@ class ItemParadoTests(TestCase):
             tela = self.client.get('/check_for_file', {'uuid': self.PARADO})
         self.assertTemplateUsed(tela, 'generated.html')
 
+    @override_settings(SH_SECRET='segredo-interno-de-teste')
+    def test_parado_com_instalador_pode_ir_para_atualizacoes(self):
+        # O painel mostra pronto; a exportação para Atualizações tem de aceitar o mesmo item.
+        auth = {'HTTP_AUTHORIZATION': 'Bearer segredo-interno-de-teste'}
+        self._run(self.PARADO, timedelta(days=2))
+        self._instalador(self.PARADO, '.exe', '.msi')
+        self._run(self.RECENTE, timedelta(days=2))
+        self.assertEqual(self.client.get('/api/artifact', {'uuid': self.PARADO}, **auth).status_code, 200)
+        self.assertEqual(self.client.get('/api/artifact', {'uuid': self.RECENTE}, **auth).status_code, 409)
+
     def test_parado_em_linux_com_instalador_aparece_pronto(self):
         self._run(self.PARADO, timedelta(days=2), platform='linux')
         self._instalador(self.PARADO, '.deb')

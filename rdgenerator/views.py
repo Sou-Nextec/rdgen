@@ -472,7 +472,7 @@ def _is_stale(run):
     return run.created_at is None or timezone.now() - run.created_at > STALE_AFTER
 
 
-def _effective_status(run, status):
+def _effective_status(run, status, filename=None, platform=None):
     """Status que a tela, a API e o painel devem ver: build que não vai mais terminar sai como falha.
 
     Erro de envio vira submission_failed e build parado há mais de 12 h vira timed_out. Sem isso, a consulta ao
@@ -486,9 +486,11 @@ def _effective_status(run, status):
     if _is_stale(run):
         # O status só vira success quando alguém consulta o GitHub. Instalador recebido prova que o build terminou,
         # mesmo que ninguém tenha aberto a página depois: não chamar de falha o que está pronto para baixar.
-        files = _received_files(run.uuid, run.filename) if run.filename else []
+        filename = filename or run.filename
+        platform = platform or run.platform
+        files = _received_files(run.uuid, filename) if filename else []
         if files:
-            return 'incomplete' if _missing_files(run.platform, run.filename, files) else 'success'
+            return 'incomplete' if _missing_files(platform, filename, files) else 'success'
         return 'timed_out'
     return status
 
@@ -496,7 +498,7 @@ def _effective_status(run, status):
 def _missing_files(platform, filename, files):
     """Instaladores esperados que não chegaram ao servidor (Windows: .exe e .msi; demais: ao menos um arquivo)."""
     if not filename:
-        return []
+        return ['arquivo do instalador']
     names = {item['name'] for item in files}
     if platform == 'windows':
         return [filename + ext for ext in ('.exe', '.msi') if filename + ext not in names]
@@ -546,7 +548,7 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
     platform = gh_run.platform or platform
     files = _received_files(uuid_val, filename) if filename else []
     missing = []
-    status = _effective_status(gh_run, gh_run.status)
+    status = _effective_status(gh_run, gh_run.status, filename, platform)
     if status in ('success', 'incomplete'):
         missing = _missing_files(platform, filename, files)
         status = 'incomplete' if missing else 'success'
@@ -564,6 +566,9 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
             except (requests.RequestException, ValueError):
                 pass
         progress = workflow_progress(jobs, status, bool(files) and not missing)
+        if status != gh_run.status and status in _FAILED_STATUS and not progress['failed_step']:
+            # Falha decidida aqui (parado ou erro de envio): uma etapa "em andamento" no GitHub não vale mais.
+            progress['stage'] = 'Geração interrompida'
     return {
         "found": True,
         "progress": progress,

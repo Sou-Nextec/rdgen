@@ -42,8 +42,10 @@ class ItemParadoTests(TestCase):
         self.headers = {self.EMAIL: 'operador@nex.tec.br', 'HTTP_X_NEXTEC_ACAO': 'excluir'}
 
     def _run(self, uuid, idade, status='in_progress', **campos):
-        run = GithubRun.objects.create(uuid=uuid, status=status, filename='Cliente', platform='windows',
-                                       github_run_id=1, **campos)
+        campos.setdefault('filename', 'Cliente')
+        campos.setdefault('platform', 'windows')
+        campos.setdefault('github_run_id', 1)
+        run = GithubRun.objects.create(uuid=uuid, status=status, **campos)
         criado = None if idade is None else timezone.now() - idade
         GithubRun.objects.filter(pk=run.pk).update(created_at=criado)
         return run
@@ -89,7 +91,7 @@ class ItemParadoTests(TestCase):
         self.assertIn(item['status'], self.FALHA_NO_PAINEL)
         self.assertTrue(item['deletable'])
 
-    def test_status_final_antigo_nao_muda(self):
+    def test_status_final_antigo_so_muda_se_faltar_instalador(self):
         antigo = timedelta(days=3)
         casos = {'aaaaaaaa-0000-0000-0000-000000000001': ('failure', 'failure'),
                  'aaaaaaaa-0000-0000-0000-000000000002': ('cancelled', 'cancelled'),
@@ -127,6 +129,18 @@ class ItemParadoTests(TestCase):
             tela = self.client.get('/check_for_file', {'uuid': self.PARADO})
         self.assertTemplateUsed(tela, 'generated.html')
 
+    def test_parado_em_linux_com_instalador_aparece_pronto(self):
+        self._run(self.PARADO, timedelta(days=2), platform='linux')
+        self._instalador(self.PARADO, '.deb')
+        self.assertEqual(self._lista()[self.PARADO]['status'], 'success')
+
+    def test_sucesso_sem_instalador_sai_incompleto(self):
+        self._run(self.PARADO, timedelta(hours=1), status='success', platform='linux')
+        self._run(self.RECENTE, timedelta(hours=1), status='success', filename='')
+        lista = self._lista()
+        self.assertEqual(lista[self.PARADO]['status'], 'incomplete')
+        self.assertEqual(lista[self.RECENTE]['status'], 'incomplete')
+
     def test_parado_com_instalador_pela_metade_sai_incompleto(self):
         self._run(self.PARADO, timedelta(days=2))
         self._instalador(self.PARADO, '.exe')
@@ -158,6 +172,31 @@ class ItemParadoTests(TestCase):
         with patch('rdgenerator.views.requests.get', return_value=Resposta()):
             response = self.client.get(f'/nextec/geracoes/{self.PARADO}/', **self.headers)
         self.assertEqual(response.json()['status'], 'failure')
+
+    def test_parado_com_github_dizendo_em_andamento_mostra_interrompida(self):
+        self._run(self.PARADO, timedelta(hours=13))
+
+        class Resposta:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {'status': 'in_progress',
+                        'jobs': [{'name': 'Build', 'steps': [{'name': 'Compilar', 'status': 'in_progress'}]}]}
+
+        with patch('rdgenerator.views.requests.get', return_value=Resposta()):
+            dados = self.client.get('/api/status', {'uuid': self.PARADO}).json()
+        self.assertEqual(dados['status'], 'timed_out')
+        self.assertEqual(dados['progress']['stage'], 'Geração interrompida')
+
+    def test_recem_criado_sem_identificador_espera_sem_link_nem_github(self):
+        # Entre o registro e o envio ao GitHub ainda não há run id: continua esperando, sem link quebrado.
+        self._run(self.RECENTE, timedelta(seconds=5), github_run_id=None)
+        with patch('rdgenerator.views.requests.get') as get:
+            tela = self.client.get('/check_for_file', {'uuid': self.RECENTE})
+        get.assert_not_called()
+        self.assertTemplateUsed(tela, 'waiting.html')
+        self.assertNotIn('class="log-container"', tela.content.decode())
 
     def test_api_status_para_de_dizer_em_andamento(self):
         self._run(self.PARADO, timedelta(hours=13))

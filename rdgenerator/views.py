@@ -484,8 +484,23 @@ def _effective_status(run, status):
     if run.submission_error:
         return 'submission_failed'
     if _is_stale(run):
+        # O status só vira success quando alguém consulta o GitHub. Instalador recebido prova que o build terminou,
+        # mesmo que ninguém tenha aberto a página depois: não chamar de falha o que está pronto para baixar.
+        files = _received_files(run.uuid, run.filename) if run.filename else []
+        if files:
+            return 'incomplete' if _missing_files(run.platform, run.filename, files) else 'success'
         return 'timed_out'
     return status
+
+
+def _missing_files(platform, filename, files):
+    """Instaladores esperados que não chegaram ao servidor (Windows: .exe e .msi; demais: ao menos um arquivo)."""
+    if not filename:
+        return []
+    names = {item['name'] for item in files}
+    if platform == 'windows':
+        return [filename + ext for ext in ('.exe', '.msi') if filename + ext not in names]
+    return [] if files else ['arquivo do instalador']
 
 
 def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
@@ -504,7 +519,8 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
     except GithubRun.DoesNotExist:
         return {"found": False}
 
-    github_log_url = f"https://github.com/{_settings.GHUSER}/{_settings.REPONAME}/actions/runs/{gh_run.github_run_id}"
+    github_log_url = (f"https://github.com/{_settings.GHUSER}/{_settings.REPONAME}/actions/runs/{gh_run.github_run_id}"
+                      if gh_run.github_run_id else '')
 
     # Sem identificador do run (envio que falhou ou ficou incerto) não há o que perguntar ao GitHub.
     if gh_run.github_run_id and gh_run.status not in ['success', 'failure', 'cancelled', 'timed_out', 'skipped',
@@ -530,16 +546,10 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
     platform = gh_run.platform or platform
     files = _received_files(uuid_val, filename) if filename else []
     missing = []
-    status = gh_run.status
-    if status == 'success' and filename:
-        names = {item['name'] for item in files}
-        if platform == 'windows':
-            missing = [filename + ext for ext in ('.exe', '.msi') if filename + ext not in names]
-        elif not files:
-            missing = ['arquivo do instalador']
-        if missing:
-            status = 'incomplete'
-    status = _effective_status(gh_run, status)
+    status = _effective_status(gh_run, gh_run.status)
+    if status in ('success', 'incomplete'):
+        missing = _missing_files(platform, filename, files)
+        status = 'incomplete' if missing else 'success'
     progress = None
     if include_progress:
         from .progress import workflow_progress

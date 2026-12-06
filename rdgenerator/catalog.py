@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from . import nextec
 from .models import GithubRun
-from .views import _UUID_RE, _effective_status, _get_run_status, _is_stale, _received_files
+from .views import _UUID_RE, _effective_status, _get_run_status, _is_stale, _missing_files, _received_files
 
 audit = logging.getLogger('rdgenerator.audit')
 
@@ -26,12 +26,10 @@ EXPECTED_DIRS = ('exe', 'png')
 
 
 def _is_failed(run):
-    """Falha: erro de envio, conclusão com erro, instalador incompleto ou build parado há mais de 12 h."""
+    """Falha: erro de envio, conclusão com erro, instalador incompleto ou build parado há mais de 12 h sem instalador."""
     if run.submission_error or run.status in FAILED:
         return True
-    if run.status == 'success':
-        return _item(run)['status'] == 'incomplete'
-    return _is_stale(run)
+    return _item(run)['status'] in FAILED + ('incomplete',)
 
 
 _IMPORTED_MESSAGE = ('Este instalador já foi enviado para Atualizações. Excluir remove só os arquivos de '
@@ -168,18 +166,14 @@ def generation_delete_many(request):
 
 
 def _item(run, refresh=False):
-    status = run.status
+    # Mesma regra do servidor para falha e exclusão: o painel tem de ver falha, e não "Gerando" sem Excluir.
+    status = _effective_status(run, run.status)
     progress = None
     files = _received_files(run.uuid, run.filename) if run.filename else []
     missing_files = []
-    if status == 'success':
-        names = {item['name'] for item in files}
-        if run.platform == 'windows':
-            missing_files = [run.filename + ext for ext in ('.exe', '.msi') if run.filename + ext not in names]
-        elif not files:
-            missing_files = ['arquivo do instalador']
-        if missing_files:
-            status = 'incomplete'
+    if status in ('success', 'incomplete'):
+        missing_files = _missing_files(run.platform, run.filename, files)
+        status = 'incomplete' if missing_files else 'success'
     log_url = ''
 
     if refresh and run.github_run_id:
@@ -193,9 +187,6 @@ def _item(run, refresh=False):
     elif run.github_run_id:
         from django.conf import settings
         log_url = f"https://github.com/{settings.GHUSER}/{settings.REPONAME}/actions/runs/{run.github_run_id}"
-
-    # Mesma regra do servidor para falha e exclusão: o painel tem de ver falha, e não "Gerando" sem Excluir.
-    status = _effective_status(run, status)
 
     return {
         'uuid': run.uuid,

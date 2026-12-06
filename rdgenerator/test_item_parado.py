@@ -108,6 +108,32 @@ class ItemParadoTests(TestCase):
             self.assertEqual(lista[uuid]['status'], esperado, uuid)
         self.assertEqual(lista[completo]['status'], 'success')
 
+    def _instalador(self, uuid, *extensoes):
+        pasta = Path('exe') / uuid
+        pasta.mkdir(parents=True)
+        for ext in extensoes:
+            (pasta / ('Cliente' + ext)).write_bytes(b'x')
+
+    def test_parado_com_instalador_recebido_aparece_pronto_e_nao_e_limpo(self):
+        # Ninguém consultou o GitHub depois do fim do build: o banco segue in_progress, mas o instalador chegou.
+        self._run(self.PARADO, timedelta(days=2))
+        self._instalador(self.PARADO, '.exe', '.msi')
+        self.assertEqual(self._lista()[self.PARADO]['status'], 'success')
+        response = self.client.post('/nextec/geracoes/excluir/', data=json.dumps({'scope': 'failed'}),
+                                    content_type='application/json', **self.headers)
+        self.assertEqual(response.json()['deleted'], [])
+        self.assertTrue(GithubRun.objects.filter(uuid=self.PARADO).exists())
+        with SEM_GITHUB:
+            tela = self.client.get('/check_for_file', {'uuid': self.PARADO})
+        self.assertTemplateUsed(tela, 'generated.html')
+
+    def test_parado_com_instalador_pela_metade_sai_incompleto(self):
+        self._run(self.PARADO, timedelta(days=2))
+        self._instalador(self.PARADO, '.exe')
+        item = self._lista()[self.PARADO]
+        self.assertEqual(item['status'], 'incomplete')
+        self.assertEqual(item['missing_files'], ['Cliente.msi'])
+
     # Detalhe, API e tela de status passam pelo caminho real: a consulta ao GitHub falha (token vencido).
 
     def test_detalhe_com_github_sem_resposta_marca_falha_e_progresso_interrompido(self):
@@ -164,6 +190,8 @@ class ItemParadoTests(TestCase):
                 tela = self.client.get('/check_for_file', {'uuid': uuid})
             get.assert_not_called()
             self.assertIn(api['status'], ('submission_unknown', 'submission_failed'))
+            self.assertEqual(api['log_url'], '')
+            self.assertNotIn('runs/None', tela.content.decode())
             self.assertEqual(api['progress']['stage'], 'Geração interrompida')
             self.assertTemplateUsed(tela, 'failure.html')
 

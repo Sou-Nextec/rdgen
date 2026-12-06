@@ -2,18 +2,16 @@
 import json
 import logging
 import shutil
-from datetime import timedelta
 from pathlib import Path
 
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
 from django.http import Http404, JsonResponse
-from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 
 from . import nextec
 from .models import GithubRun
-from .views import _UUID_RE, _get_run_status, _received_files
+from .views import _UUID_RE, _effective_status, _get_run_status, _is_stale, _missing_files, _received_files
 
 audit = logging.getLogger('rdgenerator.audit')
 
@@ -24,21 +22,18 @@ PAGE_SIZE_MAX = 100
 
 FAILED = ('failure', 'cancelled', 'timed_out', 'skipped', 'action_required', 'submission_failed', 'submission_unknown')
 TERMINAL = ('success',) + FAILED
-STALE_AFTER = timedelta(hours=12)
 EXPECTED_DIRS = ('exe', 'png')
 
 
-def _is_stale(run):
-    return bool(run.created_at and timezone.now() - run.created_at > STALE_AFTER)
-
-
 def _is_failed(run):
-    """Falha: erro de envio, conclusão com erro, instalador incompleto ou build parado há mais de 12 h."""
+    """Falha: erro de envio, conclusão com erro, instalador incompleto ou build parado há mais de 12 h sem instalador."""
     if run.submission_error or run.status in FAILED:
         return True
-    if run.status == 'success':
+    status = _effective_status(run, run.status)
+    if status in ('success', 'incomplete'):
+        # Só aqui vale ir ao disco: sucesso sem todos os instaladores conta como falha.
         return _item(run)['status'] == 'incomplete'
-    return _is_stale(run)
+    return status in FAILED
 
 
 _IMPORTED_MESSAGE = ('Este instalador já foi enviado para Atualizações. Excluir remove só os arquivos de '
@@ -175,18 +170,14 @@ def generation_delete_many(request):
 
 
 def _item(run, refresh=False):
-    status = run.status
+    # Mesma regra do servidor para falha e exclusão: o painel tem de ver falha, e não "Gerando" sem Excluir.
+    status = _effective_status(run, run.status)
     progress = None
     files = _received_files(run.uuid, run.filename) if run.filename else []
     missing_files = []
-    if status == 'success':
-        names = {item['name'] for item in files}
-        if run.platform == 'windows':
-            missing_files = [run.filename + ext for ext in ('.exe', '.msi') if run.filename + ext not in names]
-        elif not files:
-            missing_files = ['arquivo do instalador']
-        if missing_files:
-            status = 'incomplete'
+    if status in ('success', 'incomplete'):
+        missing_files = _missing_files(run.platform, run.filename, files)
+        status = 'incomplete' if missing_files else 'success'
     log_url = ''
 
     if refresh and run.github_run_id:

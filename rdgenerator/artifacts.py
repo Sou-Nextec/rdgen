@@ -6,7 +6,7 @@ from django.conf import settings
 from django.http import FileResponse, JsonResponse
 from django.views.decorators.http import require_GET
 from .models import GithubRun
-from .views import _received_files, _safe_parts
+from .views import _effective_status, _received_files, _safe_parts
 
 def authenticated(request):
     token = request.headers.get('Authorization', '')
@@ -19,7 +19,8 @@ def artifact(request):
         return JsonResponse({'error': 'Acesso não autorizado.'}, status=403)
     uuid = request.GET.get('uuid', '')
     run = GithubRun.objects.filter(uuid=uuid).first() if _safe_parts(uuid, 'client.msi') else None
-    if not run or run.status != 'success':
+    # Status efetivo: build parado que já entregou o instalador está pronto, como o painel mostra.
+    if not run or _effective_status(run, run.status) not in ('success', 'incomplete'):
         return JsonResponse({'error': 'Geração ainda não concluída.'}, status=409)
     files = _received_files(uuid, run.filename)
     expected = run.filename + '.msi'

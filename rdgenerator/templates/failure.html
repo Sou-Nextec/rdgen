@@ -112,7 +112,7 @@
             {% endif %}
         </div>
 
-        <a href="{{ log_url }}" target="_blank" class="log-link">Ver detalhes técnicos da geração ↗</a>
+        {% if log_url %}<a href="{{ log_url }}" target="_blank" class="log-link">Ver detalhes técnicos da geração ↗</a>{% endif %}
         
         <div id="platformNote" class="platform-note"></div>
         <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;">

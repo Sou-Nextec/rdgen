@@ -178,13 +178,13 @@
         <p class="status-text">Status: <span id="statusText">{{status}}</span></p>
         {% for aviso in avisos %}<p class="status-text" role="alert"><strong>Atenção:</strong> {{ aviso }}</p>{% endfor %}
 
-        <div class="log-container">
+        {% if log_url %}<div class="log-container">
             <p style="margin: 0 0 8px 0; color: #888;">Detalhes técnicos</p>
             <a href="{{ log_url }}" target="_blank" class="log-link">
                 Ver logs da geração
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
             </a>
-        </div>
+        </div>{% endif %}
     </div>
 
     {% if platform == 'macos' %}<div id="macosNote" class="macos-note">
@@ -227,7 +227,7 @@
         updatePlatformUI();
 
         const query = new URLSearchParams({uuid:'{{uuid|escapejs}}', filename:'{{filename|escapejs}}', platform:'{{platform|escapejs}}'});
-        const terminal = new Set(['success','failure','cancelled','timed_out','skipped','action_required','incomplete']);
+        const terminal = new Set(['success','failure','cancelled','timed_out','skipped','action_required','incomplete','submission_failed','submission_unknown']);
         async function pollBuild() {
             try {
                 const response = await fetch('api/status?' + query, {credentials:'same-origin', cache:'no-store'});

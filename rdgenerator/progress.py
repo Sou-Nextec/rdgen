@@ -1,5 +1,6 @@
 """Progress is completed workflow steps, never elapsed-time simulation."""
-TERMINAL = {'failure', 'cancelled', 'timed_out', 'action_required', 'skipped', 'incomplete'}
+TERMINAL = {'failure', 'cancelled', 'timed_out', 'action_required', 'skipped', 'incomplete', 'submission_failed',
+            'submission_unknown'}
 
 
 def workflow_progress(jobs, status, received_files=False):

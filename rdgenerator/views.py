@@ -506,7 +506,9 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
 
     github_log_url = f"https://github.com/{_settings.GHUSER}/{_settings.REPONAME}/actions/runs/{gh_run.github_run_id}"
 
-    if gh_run.status not in ['success', 'failure', 'cancelled', 'timed_out', 'skipped', 'action_required']:
+    # Sem identificador do run (envio que falhou ou ficou incerto) não há o que perguntar ao GitHub.
+    if gh_run.github_run_id and gh_run.status not in ['success', 'failure', 'cancelled', 'timed_out', 'skipped',
+                                                      'action_required']:
         headers = {
             "Authorization": f"Bearer {nextec.github_token(use_cache=True)}",
             "Accept": "application/vnd.github+json"
@@ -542,7 +544,7 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
     if include_progress:
         from .progress import workflow_progress
         jobs = []
-        token = nextec.github_token(use_cache=True) if status != 'success' else ''
+        token = nextec.github_token(use_cache=True) if status != 'success' and gh_run.github_run_id else ''
         if token:
             try:
                 response = requests.get(github_log_url.replace('https://github.com/', 'https://api.github.com/repos/') + '/jobs?per_page=100',
@@ -745,8 +747,7 @@ def check_for_file(request):
                                  if nextec.server_defaults().get('apiServer') else '',
         })
         
-    elif result['status'] in ['failure', 'cancelled', 'timed_out', 'skipped', 'action_required', 'incomplete',
-                              'submission_failed']:
+    elif result['status'] in _FAILED_STATUS + ('incomplete',):
         return render(request, 'failure.html', {
             'log_url': github_log_url, 
             'filename': filename, 

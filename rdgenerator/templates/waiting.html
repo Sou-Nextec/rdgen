@@ -227,7 +227,7 @@
         updatePlatformUI();
 
         const query = new URLSearchParams({uuid:'{{uuid|escapejs}}', filename:'{{filename|escapejs}}', platform:'{{platform|escapejs}}'});
-        const terminal = new Set(['success','failure','cancelled','timed_out','skipped','action_required','incomplete','submission_failed']);
+        const terminal = new Set(['success','failure','cancelled','timed_out','skipped','action_required','incomplete','submission_failed','submission_unknown']);
         async function pollBuild() {
             try {
                 const response = await fetch('api/status?' + query, {credentials:'same-origin', cache:'no-store'});

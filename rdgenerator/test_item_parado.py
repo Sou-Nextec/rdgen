@@ -7,6 +7,7 @@ Caso real: token do GitHub vencido, a consulta do andamento falhava e o status n
 """
 import json
 import os
+import re
 import tempfile
 from datetime import timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from .models import GithubRun
-from .views import STALE_AFTER
+from .views import _FAILED_STATUS, STALE_AFTER
 
 SEM_GITHUB = patch('rdgenerator.views.requests.get', side_effect=requests.ConnectionError('token vencido'))
 
@@ -151,6 +152,26 @@ class ItemParadoTests(TestCase):
         with SEM_GITHUB:
             response = self.client.get('/check_for_file', {'uuid': self.RECENTE})
         self.assertTemplateUsed(response, 'waiting.html')
+
+    def test_envio_sem_identificador_mostra_falha_sem_consultar_o_github(self):
+        # O envio grava submission_unknown (ou erro de envio) sem github_run_id: a tela não pode esperar para sempre.
+        for uuid, status in (('bbbbbbbb-0000-0000-0000-000000000001', 'submission_unknown'),
+                             ('bbbbbbbb-0000-0000-0000-000000000002', 'in_progress')):
+            GithubRun.objects.create(uuid=uuid, status=status, filename='Cliente', platform='windows',
+                                     submission_error='O GitHub não respondeu.')
+            with patch('rdgenerator.views.requests.get') as get:
+                api = self.client.get('/api/status', {'uuid': uuid}).json()
+                tela = self.client.get('/check_for_file', {'uuid': uuid})
+            get.assert_not_called()
+            self.assertIn(api['status'], ('submission_unknown', 'submission_failed'))
+            self.assertEqual(api['progress']['stage'], 'Geração interrompida')
+            self.assertTemplateUsed(tela, 'failure.html')
+
+    def test_pagina_de_espera_para_em_todo_status_de_falha(self):
+        html = (Path(__file__).parent / 'templates' / 'waiting.html').read_text(encoding='utf-8')
+        conjunto = re.search(r"const terminal = new Set\(\[([^\]]*)\]\)", html).group(1)
+        terminais = set(re.findall(r"'([a-z_]+)'", conjunto))
+        self.assertLessEqual(set(_FAILED_STATUS) | {'success', 'incomplete'}, terminais)
 
     # Limpar falhas
 

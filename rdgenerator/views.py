@@ -1,4 +1,5 @@
 import io
+from datetime import timedelta
 from pathlib import Path
 from django.http import HttpResponse, JsonResponse, HttpResponseForbidden, FileResponse, Http404
 from django.views.decorators.http import require_http_methods
@@ -19,6 +20,7 @@ import uuid
 import pyzipper
 from django.conf import settings as _settings
 from django.db.models import Q
+from django.utils import timezone
 from .forms import GenerateForm
 from . import nextec
 from . import branding
@@ -459,6 +461,33 @@ def _start_failure(info, status_code):
     }
 
 
+# O GitHub encerra qualquer job hospedado em 6 h: passadas 12 h sem conclusão, o build não termina mais.
+STALE_AFTER = timedelta(hours=12)
+_FAILED_STATUS = ('failure', 'cancelled', 'timed_out', 'skipped', 'action_required', 'submission_failed',
+                  'submission_unknown')
+
+
+def _is_stale(run):
+    """Parado: criado há mais de 12 h. Sem data de criação (linha anterior ao campo) também conta como parado."""
+    return run.created_at is None or timezone.now() - run.created_at > STALE_AFTER
+
+
+def _effective_status(run, status):
+    """Status que a tela, a API e o painel devem ver: build que não vai mais terminar sai como falha.
+
+    Erro de envio vira submission_failed e build parado há mais de 12 h vira timed_out. Sem isso, a consulta ao
+    GitHub falhando (token vencido) deixava o item "em andamento" para sempre, embora o servidor já o contasse
+    como falha e aceitasse excluir.
+    """
+    if status in ('success', 'incomplete') or status in _FAILED_STATUS:
+        return status
+    if run.submission_error:
+        return 'submission_failed'
+    if _is_stale(run):
+        return 'timed_out'
+    return status
+
+
 def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
     """
     Core status-check logic shared by web form and JSON API.
@@ -508,6 +537,7 @@ def _get_run_status(uuid_val, filename='', platform='', include_progress=False):
             missing = ['arquivo do instalador']
         if missing:
             status = 'incomplete'
+    status = _effective_status(gh_run, status)
     progress = None
     if include_progress:
         from .progress import workflow_progress
@@ -715,7 +745,8 @@ def check_for_file(request):
                                  if nextec.server_defaults().get('apiServer') else '',
         })
         
-    elif result['status'] in ['failure', 'cancelled', 'timed_out', 'skipped', 'action_required', 'incomplete']:
+    elif result['status'] in ['failure', 'cancelled', 'timed_out', 'skipped', 'action_required', 'incomplete',
+                              'submission_failed']:
         return render(request, 'failure.html', {
             'log_url': github_log_url, 
             'filename': filename, 

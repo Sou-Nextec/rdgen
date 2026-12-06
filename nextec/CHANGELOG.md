@@ -2,11 +2,11 @@
 
 ## 2.4.5, correção no servidor (sem mudar o pacote)
 
-Geração parada há mais de 12 horas sai como falha e pode ser excluída. Só o servidor muda; o instalador continua 2.4.5.
+Build que não vai mais terminar sai como falha em todo lugar. Só o servidor muda; o instalador continua 2.4.5.
 
-- **Antes:** se o GitHub não respondia sobre o build (por exemplo, com o token vencido), o item ficava "Gerando" para sempre no painel, sem o botão Excluir e fora do "Limpar falhas", embora o servidor já o contasse como falha e aceitasse excluir.
-- **Agora:** passadas 12 horas sem terminar (o GitHub encerra qualquer job em 6 h), a lista e o detalhe devolvem o status `timed_out`, que o painel já mostra como "Falhou", com Excluir e Tentar de novo. Build recente continua "Gerando".
-- **Prova:** `rdgenerator/test_item_parado.py` (4 testes; os da lista e do detalhe falham no código anterior).
+- **Antes:** se o GitHub não respondia sobre o build (por exemplo, com o token vencido), o item ficava "Gerando" para sempre no painel, sem o botão Excluir e fora do "Limpar falhas", embora o servidor já o contasse como falha e aceitasse excluir. O `/api/status` seguia `in_progress` e a página de espera nunca parava.
+- **Agora:** uma regra única (`_effective_status`) vale para a lista, o detalhe, o `/api/status` e a tela de status. Passadas 12 horas sem terminar (o GitHub encerra qualquer job hospedado em 6 h), o status vira `timed_out`, com a etapa "Geração interrompida"; item com erro de envio vira `submission_failed`; linha sem data de criação conta como parada. O painel já mostra esses status como "Falhou", com Excluir e Tentar de novo. Build recente continua "Gerando" e status final não muda.
+- **Prova:** `rdgenerator/test_item_parado.py` (12 testes; 7 falham no código anterior, os outros protegem a fronteira de 12 h e os status finais).
 - **Depois do merge:** publicar a imagem do gerador. O item preso some com Excluir ou "Limpar falhas".
 
 ## 2.4.5

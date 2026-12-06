@@ -2,18 +2,16 @@
 import json
 import logging
 import shutil
-from datetime import timedelta
 from pathlib import Path
 
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
 from django.http import Http404, JsonResponse
-from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods
 
 from . import nextec
 from .models import GithubRun
-from .views import _UUID_RE, _get_run_status, _received_files
+from .views import _UUID_RE, _effective_status, _get_run_status, _is_stale, _received_files
 
 audit = logging.getLogger('rdgenerator.audit')
 
@@ -24,12 +22,7 @@ PAGE_SIZE_MAX = 100
 
 FAILED = ('failure', 'cancelled', 'timed_out', 'skipped', 'action_required', 'submission_failed', 'submission_unknown')
 TERMINAL = ('success',) + FAILED
-STALE_AFTER = timedelta(hours=12)
 EXPECTED_DIRS = ('exe', 'png')
-
-
-def _is_stale(run):
-    return bool(run.created_at and timezone.now() - run.created_at > STALE_AFTER)
 
 
 def _is_failed(run):
@@ -201,10 +194,8 @@ def _item(run, refresh=False):
         from django.conf import settings
         log_url = f"https://github.com/{settings.GHUSER}/{settings.REPONAME}/actions/runs/{run.github_run_id}"
 
-    # Parado há mais de 12 h (o GitHub encerra qualquer job em 6 h): o servidor já conta como falha e deixa
-    # excluir, então o painel tem de ver falha, e não "Gerando" para sempre sem o botão Excluir.
-    if status not in TERMINAL and status != 'incomplete' and _is_stale(run):
-        status = 'timed_out'
+    # Mesma regra do servidor para falha e exclusão: o painel tem de ver falha, e não "Gerando" sem Excluir.
+    status = _effective_status(run, status)
 
     return {
         'uuid': run.uuid,

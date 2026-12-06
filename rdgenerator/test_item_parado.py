@@ -1,21 +1,28 @@
-"""Item parado há mais de 12 h aparece como falha no catálogo (regressão do painel preso em "Gerando").
+"""Build que não vai mais terminar sai como falha em todo lugar (regressão do painel preso em "Gerando").
 
 Antes: o servidor já contava o build parado como falha e permitia excluir, mas devolvia o status bruto
 'in_progress'. O painel mostrava "Gerando" para sempre, não contava o item em "Limpar falhas" e escondia
-o botão Excluir. Caso real: token do GitHub vencido, a consulta do andamento falhava e o status nunca mudava.
+o botão Excluir; /api/status e a tela de status seguiam "em andamento" e a página de espera nunca parava.
+Caso real: token do GitHub vencido, a consulta do andamento falhava e o status nunca mudava.
 """
 import json
 import os
 import tempfile
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 
-from django.test import Client, TestCase
+import requests
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from .models import GithubRun
+from .views import STALE_AFTER
+
+SEM_GITHUB = patch('rdgenerator.views.requests.get', side_effect=requests.ConnectionError('token vencido'))
 
 
+@override_settings(GHBEARER='test', GHUSER='test', REPONAME='rdgen')
 class ItemParadoTests(TestCase):
     EMAIL = 'HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL'
     PARADO = 'dddddddd-4444-4444-4444-444444444444'
@@ -33,10 +40,11 @@ class ItemParadoTests(TestCase):
         self.client = Client()
         self.headers = {self.EMAIL: 'operador@nex.tec.br', 'HTTP_X_NEXTEC_ACAO': 'excluir'}
 
-    def _run(self, uuid, horas_atras):
-        run = GithubRun.objects.create(uuid=uuid, status='in_progress', filename='Cliente', platform='windows',
-                                       github_run_id=1)
-        GithubRun.objects.filter(pk=run.pk).update(created_at=timezone.now() - timedelta(hours=horas_atras))
+    def _run(self, uuid, idade, status='in_progress', **campos):
+        run = GithubRun.objects.create(uuid=uuid, status=status, filename='Cliente', platform='windows',
+                                       github_run_id=1, **campos)
+        criado = None if idade is None else timezone.now() - idade
+        GithubRun.objects.filter(pk=run.pk).update(created_at=criado)
         return run
 
     def _lista(self):
@@ -44,31 +52,116 @@ class ItemParadoTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return {item['uuid']: item for item in response.json()['results']}
 
+    # Lista do painel
+
     def test_parado_ha_mais_de_12h_sai_como_falha_e_excluivel(self):
-        self._run(self.PARADO, horas_atras=29 * 24)
+        self._run(self.PARADO, timedelta(days=29))
         item = self._lista()[self.PARADO]
-        self.assertIn(item['status'], self.FALHA_NO_PAINEL)
+        self.assertEqual(item['status'], 'timed_out')
         self.assertTrue(item['deletable'])
+        self.assertEqual(item['delete_blocked_reason'], '')
+
+    def test_fronteira_de_12h(self):
+        self._run(self.RECENTE, STALE_AFTER - timedelta(minutes=1))
+        self._run(self.PARADO, STALE_AFTER + timedelta(minutes=1))
+        lista = self._lista()
+        self.assertEqual(lista[self.RECENTE]['status'], 'in_progress')
+        self.assertFalse(lista[self.RECENTE]['deletable'])
+        self.assertEqual(lista[self.PARADO]['status'], 'timed_out')
 
     def test_em_andamento_recente_continua_gerando(self):
-        self._run(self.RECENTE, horas_atras=1)
+        self._run(self.RECENTE, timedelta(hours=1))
         item = self._lista()[self.RECENTE]
         self.assertEqual(item['status'], 'in_progress')
         self.assertFalse(item['deletable'])
 
-    def test_detalhe_com_github_sem_resposta_tambem_marca_falha(self):
-        # Token vencido: a consulta ao GitHub não atualiza e devolve o status antigo do banco.
-        self._run(self.PARADO, horas_atras=13)
-        with patch('rdgenerator.catalog._get_run_status', return_value={'found': True, 'status': 'in_progress'}):
+    def test_sem_data_de_criacao_conta_como_parado(self):
+        self._run(self.PARADO, None)
+        item = self._lista()[self.PARADO]
+        self.assertEqual(item['status'], 'timed_out')
+        self.assertTrue(item['deletable'])
+
+    def test_erro_de_envio_recente_sai_como_falha_de_envio(self):
+        self._run(self.RECENTE, timedelta(minutes=5), submission_error='falha ao enviar')
+        item = self._lista()[self.RECENTE]
+        self.assertEqual(item['status'], 'submission_failed')
+        self.assertIn(item['status'], self.FALHA_NO_PAINEL)
+        self.assertTrue(item['deletable'])
+
+    def test_status_final_antigo_nao_muda(self):
+        antigo = timedelta(days=3)
+        casos = {'aaaaaaaa-0000-0000-0000-000000000001': ('failure', 'failure'),
+                 'aaaaaaaa-0000-0000-0000-000000000002': ('cancelled', 'cancelled'),
+                 'aaaaaaaa-0000-0000-0000-000000000003': ('submission_unknown', 'submission_unknown'),
+                 'aaaaaaaa-0000-0000-0000-000000000004': ('success', 'incomplete')}
+        for uuid, (gravado, _) in casos.items():
+            self._run(uuid, antigo, status=gravado)
+        completo = 'aaaaaaaa-0000-0000-0000-000000000005'
+        self._run(completo, antigo, status='success')
+        pasta = Path('exe') / completo
+        pasta.mkdir(parents=True)
+        for ext in ('.exe', '.msi'):
+            (pasta / ('Cliente' + ext)).write_bytes(b'x')
+        lista = self._lista()
+        for uuid, (_, esperado) in casos.items():
+            self.assertEqual(lista[uuid]['status'], esperado, uuid)
+        self.assertEqual(lista[completo]['status'], 'success')
+
+    # Detalhe, API e tela de status passam pelo caminho real: a consulta ao GitHub falha (token vencido).
+
+    def test_detalhe_com_github_sem_resposta_marca_falha_e_progresso_interrompido(self):
+        self._run(self.PARADO, timedelta(hours=13))
+        with SEM_GITHUB:
             response = self.client.get(f'/nextec/geracoes/{self.PARADO}/', **self.headers)
         self.assertEqual(response.status_code, 200)
-        self.assertIn(response.json()['status'], self.FALHA_NO_PAINEL)
+        dados = response.json()
+        self.assertEqual(dados['status'], 'timed_out')
+        self.assertEqual(dados['progress']['stage'], 'Geração interrompida')
+
+    def test_detalhe_usa_conclusao_do_github_quando_responde(self):
+        self._run(self.PARADO, timedelta(hours=13))
+
+        class Resposta:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {'status': 'completed', 'conclusion': 'failure', 'jobs': []}
+
+        with patch('rdgenerator.views.requests.get', return_value=Resposta()):
+            response = self.client.get(f'/nextec/geracoes/{self.PARADO}/', **self.headers)
+        self.assertEqual(response.json()['status'], 'failure')
+
+    def test_api_status_para_de_dizer_em_andamento(self):
+        self._run(self.PARADO, timedelta(hours=13))
+        with SEM_GITHUB:
+            response = self.client.get('/api/status', {'uuid': self.PARADO})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'timed_out')
+
+    def test_tela_de_status_mostra_falha_e_nao_espera(self):
+        self._run(self.PARADO, timedelta(hours=13))
+        with SEM_GITHUB:
+            response = self.client.get('/check_for_file', {'uuid': self.PARADO})
+        self.assertTemplateUsed(response, 'failure.html')
+        self.assertTemplateNotUsed(response, 'waiting.html')
+
+    def test_tela_de_status_recente_continua_esperando(self):
+        self._run(self.RECENTE, timedelta(hours=1))
+        with SEM_GITHUB:
+            response = self.client.get('/check_for_file', {'uuid': self.RECENTE})
+        self.assertTemplateUsed(response, 'waiting.html')
+
+    # Limpar falhas
 
     def test_parado_entra_na_limpeza_de_falhas(self):
-        self._run(self.PARADO, horas_atras=13)
-        self._run(self.RECENTE, horas_atras=1)
+        self._run(self.PARADO, timedelta(hours=13))
+        self._run(self.RECENTE, timedelta(hours=1))
         response = self.client.post('/nextec/geracoes/excluir/', data=json.dumps({'scope': 'failed'}),
                                     content_type='application/json', **self.headers)
         self.assertEqual(response.status_code, 200, response.content)
+        dados = response.json()
+        self.assertEqual(dados['deleted'], [self.PARADO])
+        self.assertEqual(dados['blocked'], [])
         self.assertFalse(GithubRun.objects.filter(uuid=self.PARADO).exists())
         self.assertTrue(GithubRun.objects.filter(uuid=self.RECENTE).exists())
